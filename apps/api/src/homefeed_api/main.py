@@ -240,6 +240,86 @@ def unsubscribe_channel(channel_id: ChannelId, session: SessionDep) -> Response:
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+class KeywordMuteInput(BaseModel):
+    keyword: str = Field(
+        min_length=1,
+        max_length=curation.KEYWORD_MAX_LENGTH,
+        description="A word or phrase; videos whose title or description contain it "
+        "(ignoring case) are left out of the feed",
+    )
+
+
+KEYWORD_MUTE_NOT_FOUND: dict[int | str, dict[str, Any]] = {
+    404: {"model": ErrorDetail, "description": "No such keyword mute"}
+}
+KeywordMuteId = Annotated[int, Path(ge=1, description="Keyword mute id")]
+
+
+@app.get("/keyword-mutes", tags=["keyword-mutes"])
+def list_keyword_mutes(session: SessionDep) -> list[curation.KeywordMute]:
+    """All muted keywords, alphabetically."""
+    return curation.list_keyword_mutes(session)
+
+
+@app.post(
+    "/keyword-mutes",
+    tags=["keyword-mutes"],
+    status_code=status.HTTP_201_CREATED,
+    responses={200: {"model": curation.KeywordMute, "description": "Already muted"}},
+)
+def add_keyword_mute(
+    body: KeywordMuteInput, session: SessionDep, response: Response
+) -> curation.KeywordMute:
+    """Mute a keyword.
+
+    Muting a keyword again (in any case) returns 200 with the existing mute. A blank
+    keyword is a 422 with a string `detail`.
+    """
+    try:
+        mute, created = curation.add_keyword_mute(session, body.keyword)
+    except ValueError as error:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
+    if not created:
+        response.status_code = status.HTTP_200_OK
+    return mute
+
+
+@app.patch(
+    "/keyword-mutes/{mute_id}",
+    tags=["keyword-mutes"],
+    responses={
+        **KEYWORD_MUTE_NOT_FOUND,
+        409: {"model": ErrorDetail, "description": "Another mute has this keyword"},
+    },
+)
+def update_keyword_mute(
+    mute_id: KeywordMuteId, body: KeywordMuteInput, session: SessionDep
+) -> curation.KeywordMute:
+    """Change a muted keyword."""
+    try:
+        mute = curation.update_keyword_mute(session, mute_id, body.keyword)
+    except curation.DuplicateKeywordMuteError as error:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
+    if mute is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Keyword mute not found")
+    return mute
+
+
+@app.delete(
+    "/keyword-mutes/{mute_id}",
+    tags=["keyword-mutes"],
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=KEYWORD_MUTE_NOT_FOUND,
+)
+def delete_keyword_mute(mute_id: KeywordMuteId, session: SessionDep) -> Response:
+    """Unmute a keyword."""
+    if not curation.delete_keyword_mute(session, mute_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Keyword mute not found")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 class ScoreBreakdownOut(BaseModel):
     """How an item's score was made: `alpha * model + channel + sum(topics) = final`."""
 

@@ -10,6 +10,7 @@ from homefeed_core.ranker import (
     DurationBounds,
     FilterReason,
     History,
+    KeywordMutes,
     RankCandidate,
     ScoreBreakdown,
     alpha,
@@ -79,6 +80,51 @@ def test_filters_muted_channels() -> None:
     videos = [candidate("muted", CHANNEL), candidate("kept", OTHER)]
 
     assert ids(videos, curation=curation, history=NO_HISTORY) == ["kept"]
+
+
+def test_filters_muted_keywords_in_title_and_description() -> None:
+    mutes = KeywordMutes(["crypto", "Reaction  Video"])
+    videos = [
+        candidate("title", title="Why CRYPTO crashed"),
+        candidate("description", title="Weekly news", description="Today: crypto, AI"),
+        candidate("phrase", title="My reaction\nvideo to the trailer"),
+        candidate("plain", title="Woodworking basics", description=None),
+        candidate("inside_word", title="Cryptography explained"),
+    ]
+
+    assert [
+        filter_reason(v, curation={}, history=NO_HISTORY, keyword_mutes=mutes) for v in videos
+    ] == [
+        FilterReason.MUTED_KEYWORD,
+        FilterReason.MUTED_KEYWORD,
+        FilterReason.MUTED_KEYWORD,
+        None,
+        None,
+    ]
+    assert ids(videos, curation={}, history=NO_HISTORY, keyword_mutes=mutes) == [
+        "plain",
+        "inside_word",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("keyword", "title", "muted"),
+    [
+        ("art", "Pixel art for beginners", True),
+        ("art", "Start here", False),
+        ("c++", "Learning C++ in a week", True),
+        ("#shorts", "Funny cat #shorts", True),
+        ("café", "CAFÉ tour", True),
+        ("a.b", "axb", False),
+    ],
+)
+def test_keyword_matching(keyword: str, title: str, muted: bool) -> None:
+    assert KeywordMutes([keyword]).matches(title) is muted
+
+
+def test_no_keyword_mutes_match_nothing() -> None:
+    assert KeywordMutes().matches("anything", None) is False
+    assert KeywordMutes(["", "  "]).matches("anything") is False
 
 
 def test_filters_watched_and_dismissed() -> None:

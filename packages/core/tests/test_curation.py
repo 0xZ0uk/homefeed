@@ -8,15 +8,22 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from homefeed_core.curation import (
+    KEYWORD_MAX_LENGTH,
     PRIOR_VALUES,
     PRIORS,
+    DuplicateKeywordMuteError,
     NotAChannelUrlError,
+    add_keyword_mute,
+    delete_keyword_mute,
     get_channel,
     list_channels,
+    list_keyword_mutes,
+    muted_keywords,
     subscribe,
     subscribed_channel_ids,
     unsubscribe,
     update_channel,
+    update_keyword_mute,
 )
 from homefeed_core.db import open_database
 from homefeed_core.gateway import UnavailableError, UnsupportedUrlError
@@ -196,3 +203,49 @@ def test_table_rejects_invalid_prior_and_unknown_channel(sessions: sessionmaker[
         )
     with pytest.raises(IntegrityError), sessions.begin() as session:
         session.execute(text("INSERT INTO channel_prefs (channel_id) VALUES ('UCmissing')"))
+
+
+def test_keyword_mutes_crud(sessions: sessionmaker[Session]) -> None:
+    with sessions.begin() as session:
+        crypto, created = add_keyword_mute(session, "  crypto  ")
+        reaction, _ = add_keyword_mute(session, "reaction\tvideo")
+
+    assert created is True
+    assert crypto.keyword == "crypto"
+    assert reaction.keyword == "reaction video"
+    assert crypto.created_at.endswith("Z")
+    with sessions.begin() as session:
+        assert list_keyword_mutes(session) == [crypto, reaction]
+        renamed = update_keyword_mute(session, reaction.id, "Reaction")
+        assert renamed is not None
+        assert (renamed.id, renamed.keyword) == (reaction.id, "Reaction")
+        assert muted_keywords(session) == ["crypto", "Reaction"]
+        assert delete_keyword_mute(session, crypto.id) is True
+        assert delete_keyword_mute(session, crypto.id) is False
+        assert update_keyword_mute(session, crypto.id, "gone") is None
+        assert muted_keywords(session) == ["Reaction"]
+
+
+def test_keyword_mutes_are_unique_ignoring_case(sessions: sessionmaker[Session]) -> None:
+    with sessions.begin() as session:
+        crypto, _ = add_keyword_mute(session, "Crypto")
+        again, created = add_keyword_mute(session, "CRYPTO")
+        nft, _ = add_keyword_mute(session, "nft")
+
+        assert created is False
+        assert again == crypto
+        with pytest.raises(DuplicateKeywordMuteError):
+            update_keyword_mute(session, nft.id, "crypto")
+        # Changing only the case of a mute's own keyword is fine.
+        assert update_keyword_mute(session, crypto.id, "crypto") is not None
+        assert muted_keywords(session) == ["crypto", "nft"]
+
+
+@pytest.mark.parametrize("keyword", ["", "   ", "x" * (KEYWORD_MAX_LENGTH + 1)])
+def test_keyword_mute_rejects_blank_and_long_keywords(
+    sessions: sessionmaker[Session], keyword: str
+) -> None:
+    with sessions.begin() as session:
+        with pytest.raises(ValueError):
+            add_keyword_mute(session, keyword)
+        assert list_keyword_mutes(session) == []

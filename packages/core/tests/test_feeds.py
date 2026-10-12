@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from homefeed_core import feeds
 from homefeed_core.candidates import SUBSCRIPTION, record
 from homefeed_core.config import Settings
+from homefeed_core.curation import add_keyword_mute
 from homefeed_core.db import open_database
 from homefeed_core.ratings import set_rating
 from homefeed_core.watch_events import record_watch_event
@@ -187,6 +188,24 @@ def test_hard_filters_and_unknown_metadata(sessions: sessionmaker[Session]) -> N
     feed = build(sessions, settings=Settings(feed_max_duration_seconds=3600))
 
     assert [item.video_id for item in feed.items] == [vid(LOVED, 25), vid(LOVED, 24)]
+
+
+def test_muted_keywords_are_left_out(sessions: sessionmaker[Session]) -> None:
+    with sessions.begin() as session:
+        session.execute(text("DELETE FROM candidates"))
+        add_videos(session, LOVED, range(30, 33))
+        session.execute(
+            text("UPDATE videos SET title = 'Crypto news' WHERE id = :id"), {"id": vid(LOVED, 30)}
+        )
+        session.execute(
+            text("UPDATE videos SET description = 'Sponsored by a CRYPTO exchange' WHERE id = :id"),
+            {"id": vid(LOVED, 31)},
+        )
+        add_keyword_mute(session, "crypto")
+
+    feed = build(sessions)
+
+    assert [item.video_id for item in feed.items] == [vid(LOVED, 32)]
 
 
 def test_candidate_window(sessions: sessionmaker[Session]) -> None:
