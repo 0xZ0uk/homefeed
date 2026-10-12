@@ -13,6 +13,7 @@ from homefeed_core.candidates import SUBSCRIPTION, record
 from homefeed_core.config import Settings
 from homefeed_core.db import open_database
 from homefeed_core.ratings import set_rating
+from homefeed_core.watch_events import record_watch_event
 
 NOW = datetime(2026, 10, 12, 6, 0, tzinfo=UTC)
 TODAY = date(2026, 10, 12)
@@ -144,6 +145,19 @@ def test_watched_and_dismissed_are_left_out(sessions: sessionmaker[Session]) -> 
     assert vid(LOVED, 2) in {item.video_id for item in first.items}
     assert {vid(LOVED, 3), vid(LOVED, 2)}.isdisjoint(shown)
     assert {vid(LOVED, 1), vid(LOVED, 0)} <= shown
+
+
+def test_played_videos_are_left_out(sessions: sessionmaker[Session]) -> None:
+    with sessions.begin() as session:
+        record_watch_event(session, vid(LOVED, 3), "play", 0.0, 600.0)
+        record_watch_event(session, vid(LOVED, 3), "close", 30.0, 600.0)
+        # Opened but never played: still a candidate.
+        record_watch_event(session, vid(LOVED, 2), "close", 0.0, 600.0)
+
+    shown = {item.video_id for item in build(sessions).items}
+
+    assert vid(LOVED, 3) not in shown
+    assert vid(LOVED, 2) in shown
 
 
 def test_ratings_shape_channel_score(sessions: sessionmaker[Session]) -> None:

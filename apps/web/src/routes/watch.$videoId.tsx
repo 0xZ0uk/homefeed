@@ -12,22 +12,22 @@ import {
 import { useEffect, type ReactNode } from "react";
 
 import { AppHeader } from "#/components/AppHeader";
-import { VideoPlayer } from "#/components/VideoPlayer";
+import { WatchAndRate } from "#/components/WatchAndRate";
 import { formatDuration } from "#/lib/format";
 import { isVideoId } from "#/lib/ids";
+import { ratingQuery } from "#/server/ratings";
 import { videoQuery } from "#/server/videos";
 
 /**
- * The watch page: the player, then title, channel and description. It never
- * autoplays and suggests nothing when the video ends.
- *
- * #15 hooks in here: `VideoPlayer` reports `ended` and `close` (leaving the
- * page) with the position through `onWatchEvent`, and its `ref` exposes the
- * current position.
+ * The watch page: the player and the rating (prompted when the video ends or
+ * when leaving, editable any time), then title, channel and description. It
+ * never autoplays and suggests nothing when the video ends.
  */
 export const Route = createFileRoute("/watch/$videoId")({
   loader: async ({ params, context: { queryClient } }) => {
     if (!isVideoId(params.videoId)) throw notFound();
+    // Not awaited: a missing rating shouldn't hold up (or fail) the page.
+    void queryClient.prefetchQuery(ratingQuery(params.videoId));
     const video = await queryClient.ensureQueryData(videoQuery(params.videoId));
     if (!video) throw notFound();
     return { title: video.title };
@@ -59,7 +59,11 @@ function Watch() {
 
   return (
     <WatchShell>
-      <VideoPlayer videoId={video.id} poster={video.thumbnail_url} />
+      <WatchAndRate
+        key={video.id}
+        videoId={video.id}
+        poster={video.thumbnail_url}
+      />
       <article className="flex flex-col gap-3">
         <h2 className="text-2xl font-semibold">{video.title}</h2>
         <p className="text-gray-700">

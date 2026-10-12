@@ -90,3 +90,18 @@ def test_openapi_lists_grades_as_enum(client: TestClient) -> None:
     schema = client.get("/openapi.json").json()
     grade = schema["components"]["schemas"]["RatingInput"]["properties"]["grade"]
     assert grade["enum"] == list(GRADES)
+
+
+def test_get_returns_rating(client: TestClient) -> None:
+    created = client.put(f"/ratings/{VIDEO_ID}", json={"grade": "A+"}).json()
+
+    response = client.get(f"/ratings/{VIDEO_ID}")
+
+    assert response.status_code == 200
+    assert response.json() == created
+
+
+def test_get_missing_rating_is_404(client: TestClient) -> None:
+    response = client.get(f"/ratings/{VIDEO_ID}")
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Rating not found"}

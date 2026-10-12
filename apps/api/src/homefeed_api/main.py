@@ -10,7 +10,7 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from homefeed_core import curation, feeds, playback, poller, ratings, videos
+from homefeed_core import curation, feeds, playback, poller, ratings, videos, watch_events
 from homefeed_core.db import get_session_factory
 from homefeed_core.gateway import (
     Gateway,
@@ -86,6 +86,10 @@ ChannelId = Annotated[
 ]
 
 
+class ErrorDetail(BaseModel):
+    detail: str
+
+
 class Health(BaseModel):
     status: Literal["ok"]
 
@@ -118,6 +122,39 @@ def delete_rating(video_id: VideoId, session: SessionDep) -> Response:
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+@app.get(
+    "/ratings/{video_id}",
+    tags=["ratings"],
+    responses={404: {"model": ErrorDetail, "description": "The video has no rating"}},
+)
+def get_rating(video_id: VideoId, session: SessionDep) -> ratings.Rating:
+    """The rating for a video."""
+    rating = ratings.get_rating(session, video_id)
+    if rating is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Rating not found")
+    return rating
+
+
+class WatchEventInput(BaseModel):
+    video_id: str = Field(pattern=r"^[A-Za-z0-9_-]{11}$", description="YouTube video id")
+    event_type: watch_events.WatchEventType
+    position: float = Field(ge=0, le=1e7, description="Playback position in seconds")
+    duration: float | None = Field(
+        default=None, gt=0, le=1e7, description="Video duration in seconds, if known"
+    )
+
+
+@app.post("/watch-events", tags=["watching"], status_code=status.HTTP_201_CREATED)
+def record_watch_event(body: WatchEventInput, session: SessionDep) -> watch_events.WatchEvent:
+    """Record a player event (play, pause, seeked, ended or close) with its position.
+
+    A `play` marks the video as watched, so it leaves future feeds.
+    """
+    return watch_events.record_watch_event(
+        session, body.video_id, body.event_type, body.position, body.duration
+    )
+
+
 class SubscribeInput(BaseModel):
     url: str = Field(
         min_length=1,
@@ -133,10 +170,6 @@ class ChannelPrefsInput(BaseModel):
     prior: curation.Prior | None = None
     pinned: bool | None = None
     muted: bool | None = None
-
-
-class ErrorDetail(BaseModel):
-    detail: str
 
 
 CHANNEL_NOT_FOUND: dict[int | str, dict[str, Any]] = {
