@@ -58,10 +58,6 @@ def recorded_versions(path: Path) -> list[int]:
     return [row[0] for row in rows]
 
 
-def bundled_versions() -> list[int]:
-    return [m.version for m in load_migrations()]
-
-
 def test_open_database_creates_file_and_initial_tables(
     db_path: Path, sessions: sessionmaker[Session]
 ) -> None:
@@ -144,13 +140,8 @@ def test_settings_value_must_be_json(sessions: sessionmaker[Session]) -> None:
         session.execute(text("INSERT INTO settings (key, value) VALUES ('k', 'not json')"))
 
 
-# Versions reserved by migrations landing on parallel branches. TEMPORARY: remove each
-# entry once its migration file is merged (0002 is reserved by another M1 branch).
-RESERVED_VERSIONS = {2}
-
-
 def test_bundled_migrations_are_numbered_from_one() -> None:
-    versions = sorted({m.version for m in load_migrations()} | RESERVED_VERSIONS)
+    versions = sorted(m.version for m in load_migrations())
     assert versions == list(range(1, len(versions) + 1))
 
 
