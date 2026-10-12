@@ -1,10 +1,12 @@
 import json
+import math
 import random
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
+import numpy as np
 import pytest
 from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session, sessionmaker
@@ -19,7 +21,9 @@ from homefeed_core.embeddings import EMBEDDING_DIMENSIONS, StubEmbeddingProvider
 from homefeed_core.enricher import Enricher, enrich_candidates, get_features
 from homefeed_core.gateway.fake import FakeGateway, make_channel, make_video
 from homefeed_core.grades import Grade
+from homefeed_core.model_features import FEATURE_NAMES
 from homefeed_core.ranker import SIMILARITY_WEIGHT
+from homefeed_core.ranking_models import RidgeModel, activate, record_version, save_model
 from homefeed_core.ratings import set_rating
 from homefeed_core.watch_events import record_watch_event
 
@@ -279,6 +283,68 @@ def test_played_videos_are_left_out(sessions: sessionmaker[Session]) -> None:
 
     assert vid(LOVED, 3) not in shown
     assert vid(LOVED, 2) in shown
+
+
+def channel_score_model() -> RidgeModel:
+    """Predicts `0.5 * channel_score + 0.1`, ignoring every other feature."""
+    coef = np.zeros(len(FEATURE_NAMES))
+    coef[FEATURE_NAMES.index("channel_score")] = 0.5
+    return RidgeModel(
+        mean=np.zeros(len(FEATURE_NAMES)),
+        scale=np.ones(len(FEATURE_NAMES)),
+        coef=coef,
+        intercept=0.1,
+    )
+
+
+def install_model(session: Session, data_dir: Path, *, path: str | None = None) -> int:
+    """Store and activate `channel_score_model`; `path` overrides the file it points to."""
+    stored = save_model(channel_score_model(), data_dir)
+    version = record_version(
+        session, path=path or stored, kind="ridge", spearman=0.5, mae=0.2, metrics={}
+    )
+    activate(session, version.id, now=NOW)
+    return version.id
+
+
+def test_active_model_is_blended_in_by_rating_count(
+    sessions: sessionmaker[Session], tmp_path: Path
+) -> None:
+    with sessions.begin() as session:
+        add_videos(session, PLAIN, range(10, 15))
+        for n in range(10, 15):
+            set_rating(session, vid(PLAIN, n), "B")
+        version_id = install_model(session, tmp_path)
+
+    feed = build(sessions, settings=SETTINGS.model_copy(update={"data_dir": tmp_path}))
+
+    assert feed.model_version == str(version_id)
+    assert feed.items
+    for item in feed.items:
+        b = item.breakdown
+        assert b.alpha == pytest.approx(5 / 55)
+        assert b.model == pytest.approx(0.5 * b.channel + 0.1)
+        parts = b.alpha * b.model + b.channel + b.similarity + sum(b.topics.values())
+        assert math.isclose(item.score, parts) and item.score == b.final
+    with sessions() as session:
+        assert feeds.get_feed(session, TODAY) == feed
+        [summary] = feeds.list_feeds(session)
+        assert summary.model_version == str(version_id)
+        stored = session.execute(text("SELECT breakdown FROM feed_items LIMIT 1")).scalar_one()
+        assert json.loads(stored)["alpha"] == pytest.approx(5 / 55)
+
+
+def test_unloadable_active_model_ranks_rules_only(
+    sessions: sessionmaker[Session], tmp_path: Path
+) -> None:
+    with sessions.begin() as session:
+        set_rating(session, vid(PLAIN, 0), "B")
+        install_model(session, tmp_path, path="ranking_models/missing.json")
+
+    feed = build(sessions, settings=SETTINGS.model_copy(update={"data_dir": tmp_path}))
+
+    assert feed.model_version is None
+    assert all(item.breakdown.alpha == 0 and item.breakdown.model == 0 for item in feed.items)
 
 
 def test_ratings_shape_channel_score(sessions: sessionmaker[Session]) -> None:

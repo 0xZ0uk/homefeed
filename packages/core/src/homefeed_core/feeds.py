@@ -2,10 +2,13 @@
 
 `build_feed` gathers recent candidates, curation and the user's history from the
 database, runs the pure ranker and composer, and stores the result as a new feed for
-the date. `refresh_feed` polls subscriptions first (and, in the worker, enriches the
-candidates: see homefeed_core.enricher); the worker runs it daily at
-`FEED_REFRESH_TIME` and `POST /feed/refresh` can run it on demand. `get_feed` and
-`list_feeds` read feeds back with their items joined to video and channel info.
+the date. Ranking uses the active trained model, if one loads (see
+homefeed_core.ranking_models), blended in by `alpha`; the feed records its version in
+`model_version` (None when ranking was rules-only). `refresh_feed` polls subscriptions
+first (and, in the worker, enriches the candidates: see homefeed_core.enricher); the
+worker runs it daily at `FEED_REFRESH_TIME` and `POST /feed/refresh` can run it on
+demand. `get_feed` and `list_feeds` read feeds back with their items joined to video
+and channel info.
 `dismiss_feed_item` hides an item from the user with an optional reason; the video is
 then left out of every later feed and counts as a weak negative for training.
 
@@ -57,6 +60,7 @@ from homefeed_core.ranker import (
     ScoreBreakdown,
     rank,
 )
+from homefeed_core.ranking_models import load_active_model, ranker_model
 from homefeed_core.ratings import list_ratings
 
 logger = logging.getLogger(__name__)
@@ -161,6 +165,7 @@ def build_feed(
     # Uploads of channels unsubscribed since they were polled no longer belong.
     pool = [c for c in pool if c.source != SUBSCRIPTION or c.channel_id in curation]
     topics = curation_prefs.topic_vectors(session, now=now)
+    active = load_active_model(session, data_dir=settings.data_dir)
     scored = rank(
         pool,
         curation=curation,
@@ -172,6 +177,7 @@ def build_feed(
         topics=topics,
         embeddings=get_embeddings(session, [c.video_id for c in pool]),
         rated_tiers=load_rated_tiers(session),
+        model=None if active is None else ranker_model(active.model, now=now),
     )
     slots = compose(
         scored,
@@ -181,10 +187,17 @@ def build_feed(
         videos=load_video_refs(session, referenced_video_ids(scored)),
         channel_ratings=load_channel_ratings(session),
     )
-    feed_id = _store(session, feed_date, slots)
+    model_version = None if active is None else str(active.version.id)
+    feed_id = _store(session, feed_date, slots, model_version=model_version)
     feed = _get_feed_by_id(session, feed_id)
     assert feed is not None
-    logger.info("Built feed for %s: %d items from %d", feed_date, len(slots), len(scored))
+    logger.info(
+        "Built feed for %s: %d items from %d, model version %s",
+        feed_date,
+        len(slots),
+        len(scored),
+        model_version or "none (rules-only)",
+    )
     return feed
 
 
@@ -409,10 +422,12 @@ def load_rank_candidates(session: Session, *, since: datetime | None = None) -> 
     return result
 
 
-def _store(session: Session, feed_date: date, slots: Sequence[FeedSlot]) -> int:
+def _store(
+    session: Session, feed_date: date, slots: Sequence[FeedSlot], *, model_version: str | None
+) -> int:
     feed_id = session.execute(
-        text("INSERT INTO feeds (date, model_version) VALUES (:date, NULL) RETURNING id"),
-        {"date": feed_date.isoformat()},
+        text("INSERT INTO feeds (date, model_version) VALUES (:date, :model) RETURNING id"),
+        {"date": feed_date.isoformat(), "model": model_version},
     ).scalar_one()
     if slots:
         session.execute(
