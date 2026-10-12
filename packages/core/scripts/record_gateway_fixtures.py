@@ -53,6 +53,14 @@ REQUESTS: dict[str, ExtractRequest] = {
     "captions_unavailable": ExtractRequest(
         "https://www.youtube.com/watch?v=xxxxxxxxxxx", captions=True
     ),
+    # The watch page's related list (InnerTube `next`).
+    "related_long": ExtractRequest("https://www.youtube.com/watch?v=NiCgcUTL9_Q", related=True),
+    "related_me_at_the_zoo": ExtractRequest(
+        "https://www.youtube.com/watch?v=jNQXAC9IVRw", related=True
+    ),
+    "related_unavailable": ExtractRequest(
+        "https://www.youtube.com/watch?v=xxxxxxxxxxx", related=True
+    ),
 }
 
 CAPTION_SECONDS = 600

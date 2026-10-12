@@ -10,7 +10,7 @@ from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 from apscheduler.util import undefined
 
-from homefeed_core import enricher, feeds, poller
+from homefeed_core import candidates, enricher, feeds, poller
 from homefeed_core.config import get_settings
 from homefeed_core.db import get_session_factory
 
@@ -38,6 +38,25 @@ def poll_subscriptions() -> None:
     logger.info("Subscription poll found %d new candidates", len(new))
 
 
+def generate_candidates() -> None:
+    """Run the candidate sources other than subscriptions (related videos of top-tier
+    ratings); a failing source is logged and skipped."""
+    report = candidates.generate()
+    for source, video_ids in report.new.items():
+        logger.info("Candidate source %r found %d new candidates", source, len(video_ids))
+    for source, error in report.failed.items():
+        logger.warning("Candidate source %r failed: %s", source, error)
+
+
+def gather_candidates() -> None:
+    """Poll due subscriptions, then run the other candidate sources."""
+    try:
+        poll_subscriptions()
+    except Exception:
+        logger.exception("Polling subscriptions failed; running the other sources anyway")
+    generate_candidates()
+
+
 def enrich_candidates() -> None:
     """Compute features (metadata, transcript excerpt, embedding) for new candidates."""
     with _enrich_lock:
@@ -51,9 +70,9 @@ def enrich_candidates() -> None:
 
 
 def build_daily_feed() -> None:
-    """Poll due subscriptions, enrich the candidates, then rank and compose today's feed
-    (poll → candidates → enrich → rank → compose)."""
-    feed = feeds.refresh_feed(poll=poll_subscriptions, enrich=enrich_candidates)
+    """Gather candidates (subscriptions, related videos), enrich them, then rank and
+    compose today's feed (poll → candidates → enrich → rank → compose)."""
+    feed = feeds.refresh_feed(poll=gather_candidates, enrich=enrich_candidates)
     logger.info("Built the feed for %s with %d items", feed.date, len(feed.items))
 
 

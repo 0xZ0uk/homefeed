@@ -20,6 +20,7 @@ from homefeed_core.gateway.models import (
     Format,
     FormatKind,
     LiveStatus,
+    RelatedVideo,
     UploadSummary,
     Video,
 )
@@ -167,6 +168,45 @@ def channel_uploads_from_info(info: Info) -> ChannelUploads:
             )
         )
     return ChannelUploads(channel=channel_from_info(info), videos=uploads)
+
+
+# Related videos. A related request (see `ytdlp.py`) reads the watch page's related
+# list and returns {"id": <seed video id>, "entries": [...]}, one flat yt-dlp entry per
+# suggested video (id, title, channel_id, channel, uploader_id, duration, view_count,
+# thumbnails, live_status).
+
+
+def related_from_info(info: Info) -> list[RelatedVideo]:
+    """The suggested videos in a related response, in order, without duplicates or the
+    seed itself. Entries without a channel id are skipped: they can't be stored."""
+    seed = _require_str(info, "id")
+    related: list[RelatedVideo] = []
+    seen = {seed}
+    for raw in _list(info, "entries"):
+        if not isinstance(raw, Mapping):
+            continue
+        entry = cast(Info, raw)
+        video_id, title = _str(entry, "id"), _str(entry, "title")
+        channel_id = _str(entry, "channel_id")
+        if video_id is None or title is None or video_id in seen:
+            continue
+        if channel_id is None or not CHANNEL_ID.match(channel_id):
+            continue
+        seen.add(video_id)
+        related.append(
+            RelatedVideo(
+                id=video_id,
+                title=title,
+                channel_id=channel_id,
+                channel_title=_str(entry, "channel") or _str(entry, "uploader") or "",
+                channel_handle=_handle(entry),
+                duration_seconds=_int(entry, "duration"),
+                view_count=_int(entry, "view_count"),
+                thumbnail_url=_best_thumbnail(entry),
+                live_status=_live_status(entry),
+            )
+        )
+    return related
 
 
 # Captions. A captions request (see `ytdlp.py`) picks one track from the video's info

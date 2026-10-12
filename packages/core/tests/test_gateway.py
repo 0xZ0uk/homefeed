@@ -29,7 +29,7 @@ from homefeed_core.gateway import (
     YtDlpGateway,
     create_gateway,
 )
-from homefeed_core.gateway.normalize import pick_caption_track
+from homefeed_core.gateway.normalize import pick_caption_track, related_from_info
 from homefeed_core.gateway.ytdlp import ExtractRequest, classify_error
 
 VERITASIUM = "UCHnyfMqiRRG1u-2MsSQLbXA"
@@ -305,6 +305,87 @@ def test_fixtures_do_not_contain_the_recording_ip(harness: Harness) -> None:
     for fmt in harness.gateway.get_formats("NiCgcUTL9_Q"):
         if "ip=" in fmt.url:
             assert "ip=203.0.113.1" in fmt.url
+
+
+# get_related
+
+
+def test_get_related(harness: Harness, replay: Replay) -> None:
+    related = harness.gateway.get_related("NiCgcUTL9_Q")
+
+    assert replay.requests == [
+        ExtractRequest("https://www.youtube.com/watch?v=NiCgcUTL9_Q", related=True)
+    ]
+    first = related[0]
+    assert (first.id, first.title) == (
+        "cKnwkxItL2M",
+        "Inside America's Only Internet Sea Cable Maker",
+    )
+    assert (first.channel_id, first.channel_title, first.channel_handle) == (
+        "UCcyq283he07B7_KUX07mmtA",
+        "Business Insider",
+        "@BusinessInsider",
+    )
+    assert (first.duration_seconds, first.view_count) == (900, 2_800_000)
+    assert first.thumbnail_url is not None and "cKnwkxItL2M" in first.thumbnail_url
+    # One of the 20 suggestions came without a channel id and is left out.
+    assert len(related) == 19
+    assert "GTUjzePurZ0" not in {video.id for video in related}
+    assert all(video.channel_id.startswith("UC") for video in related)
+    assert len({video.id for video in related}) == 19
+    [event] = harness.recorder.events
+    assert (event.operation, event.target, event.success) == ("get_related", "NiCgcUTL9_Q", True)
+
+
+def test_get_related_limit(harness: Harness) -> None:
+    related = harness.gateway.get_related("jNQXAC9IVRw", limit=3)
+
+    assert [video.id for video in related] == [
+        video.id for video in harness.gateway.get_related("jNQXAC9IVRw")[:3]
+    ]
+
+
+def test_get_related_unavailable_video(harness: Harness) -> None:
+    with pytest.raises(UnavailableError, match="isn't available"):
+        harness.gateway.get_related("xxxxxxxxxxx")
+
+    [event] = harness.recorder.events
+    assert (event.operation, event.success, event.error_kind) == (
+        "get_related",
+        False,
+        "unavailable",
+    )
+
+
+def test_get_related_rejects_bad_input(harness: Harness, replay: Replay) -> None:
+    with pytest.raises(UnavailableError):
+        harness.gateway.get_related("not an id")
+    with pytest.raises(ValueError):
+        harness.gateway.get_related("jNQXAC9IVRw", limit=0)
+    assert replay.requests == []
+
+
+def test_related_from_info_skips_the_seed_duplicates_and_incomplete_entries() -> None:
+    entry = {"id": "aaaaaaaaaaa", "title": "A", "channel_id": VERITASIUM, "channel": "V"}
+    related = related_from_info(
+        {
+            "id": "sssssssssss",
+            "entries": [
+                {**entry, "id": "sssssssssss"},
+                entry,
+                entry,
+                {**entry, "id": "bbbbbbbbbbb", "channel_id": None},
+                {**entry, "id": "ccccccccccc", "title": None},
+                "junk",
+                {**entry, "id": "ddddddddddd", "live_status": "is_live"},
+            ],
+        }
+    )
+
+    assert [(video.id, video.live_status) for video in related] == [
+        ("aaaaaaaaaaa", None),
+        ("ddddddddddd", "is_live"),
+    ]
 
 
 # get_channel_uploads
@@ -626,5 +707,6 @@ def test_live_smoke() -> None:
     assert gateway.get_channel_uploads(VERITASIUM, limit=3).videos
     captions = gateway.get_captions("jNQXAC9IVRw")
     assert captions is not None and "elephants" in captions.text()
+    assert gateway.get_related("jNQXAC9IVRw", limit=5)
     resolved = gateway.resolve_url("https://www.youtube.com/@veritasium")
     assert isinstance(resolved, ResolvedChannel) and resolved.channel.id == VERITASIUM

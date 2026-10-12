@@ -60,6 +60,25 @@ def test_serves_added_videos_and_formats(gateway: FakeGateway) -> None:
         gateway.get_formats("zzzzzzzzzzz")
 
 
+def test_serves_added_related_videos(gateway: FakeGateway) -> None:
+    other = make_channel("UC" + "o" * 22, title="Other", handle="@other")
+    gateway.add_related(
+        "aaaaaaaaaaa",
+        [make_video("ddddddddddd", channel=other), make_video("eeeeeeeeeee", channel=other)],
+    )
+
+    related = gateway.get_related("aaaaaaaaaaa")
+    assert [(v.id, v.channel_id, v.channel_handle) for v in related] == [
+        ("ddddddddddd", other.id, "@other"),
+        ("eeeeeeeeeee", other.id, "@other"),
+    ]
+    assert [v.id for v in gateway.get_related("aaaaaaaaaaa", limit=1)] == ["ddddddddddd"]
+    assert gateway.get_video("ddddddddddd").channel_id == other.id
+    assert gateway.get_related("bbbbbbbbbbb") == []
+    with pytest.raises(UnavailableError):
+        gateway.get_related("zzzzzzzzzzz")
+
+
 def test_channel_uploads_in_order_with_limit(gateway: FakeGateway) -> None:
     uploads = gateway.get_channel_uploads(CHANNEL.id)
     assert uploads.channel == CHANNEL
