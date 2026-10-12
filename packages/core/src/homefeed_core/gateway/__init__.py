@@ -7,9 +7,12 @@ yt-dlp-backed implementation. Tests of other modules use `fake.FakeGateway`.
 from sqlalchemy.orm import Session, sessionmaker
 
 from homefeed_core.db import get_session_factory
+from homefeed_core.gateway.dash import DashRanges
 from homefeed_core.gateway.errors import (
     ExtractionError,
     GatewayError,
+    MediaUrlExpiredError,
+    RangeNotSatisfiableError,
     RateLimitedError,
     UnavailableError,
     UnsupportedUrlError,
@@ -21,6 +24,7 @@ from homefeed_core.gateway.events import (
     SqlEventRecorder,
 )
 from homefeed_core.gateway.interface import DEFAULT_UPLOADS_LIMIT, Gateway
+from homefeed_core.gateway.media import MAX_RANGE_BYTES, HttpMediaFetcher, MediaFetcher, MediaStream
 from homefeed_core.gateway.models import (
     ByteRange,
     Channel,
@@ -42,10 +46,12 @@ from homefeed_core.gateway.ytdlp import YtDlpGateway
 
 __all__ = [
     "DEFAULT_UPLOADS_LIMIT",
+    "MAX_RANGE_BYTES",
     "ByteRange",
     "Channel",
     "ChannelUploads",
     "Chapter",
+    "DashRanges",
     "EventRecorder",
     "ExtractionError",
     "ExtractorEvent",
@@ -55,8 +61,13 @@ __all__ = [
     "Gateway",
     "GatewayError",
     "HttpFeedFetcher",
+    "HttpMediaFetcher",
     "LiveStatus",
+    "MediaFetcher",
+    "MediaStream",
+    "MediaUrlExpiredError",
     "MemoryEventRecorder",
+    "RangeNotSatisfiableError",
     "RateLimitedError",
     "RateLimiter",
     "ResolvedChannel",

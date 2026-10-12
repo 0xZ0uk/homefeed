@@ -1,10 +1,13 @@
 import { createClient } from "@homefeed/api-client";
 
+/** Base URL of the internal Python API (not reachable from browsers). */
+export function apiBaseUrl(): string {
+  return process.env.API_URL ?? "http://localhost:8000";
+}
+
 /** Client for the internal Python API. Only call this from server functions. */
 export function apiClient() {
-  return createClient({
-    baseUrl: process.env.API_URL ?? "http://localhost:8000",
-  });
+  return createClient({ baseUrl: apiBaseUrl() });
 }
 
 /**

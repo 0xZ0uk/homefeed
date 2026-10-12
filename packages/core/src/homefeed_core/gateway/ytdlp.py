@@ -12,6 +12,7 @@ import yt_dlp
 from yt_dlp.extractor.youtube import YoutubeIE
 from yt_dlp.utils import DownloadError, ExtractorError
 
+from homefeed_core.gateway.dash import DashRanges, probe_dash_ranges
 from homefeed_core.gateway.errors import (
     ExtractionError,
     GatewayError,
@@ -20,7 +21,15 @@ from homefeed_core.gateway.errors import (
 )
 from homefeed_core.gateway.events import EventRecorder, ExtractorEvent
 from homefeed_core.gateway.interface import DEFAULT_UPLOADS_LIMIT
-from homefeed_core.gateway.models import ChannelUploads, Format, ResolvedChannel, ResolvedUrl, Video
+from homefeed_core.gateway.media import HttpMediaFetcher, MediaFetcher, MediaStream
+from homefeed_core.gateway.models import (
+    ByteRange,
+    ChannelUploads,
+    Format,
+    ResolvedChannel,
+    ResolvedUrl,
+    Video,
+)
 from homefeed_core.gateway.normalize import (
     Info,
     add_dash_ranges,
@@ -129,7 +138,10 @@ def classify_error(message: str) -> GatewayError:
 class YtDlpGateway:
     """`Gateway` backed by yt-dlp, with retries, rate limiting and event recording.
 
-    `extract` is the seam for tests: pass a function that replays recorded responses.
+    `extract` is the seam for tests: pass a function that replays recorded responses,
+    and `media` the one for stream reads. Stream reads are not rate limited or retried
+    (the player retries), and only failures are recorded, since a video plays as
+    hundreds of them.
     """
 
     def __init__(
@@ -139,6 +151,7 @@ class YtDlpGateway:
         retry: RetryPolicy | None = None,
         rate_limiter: RateLimiter | None = None,
         extract: Extract = extract_info,
+        media: MediaFetcher | None = None,
         sleep: Sleep = time.sleep,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         rng: random.Random | None = None,
@@ -147,6 +160,7 @@ class YtDlpGateway:
         self._retry = retry or RetryPolicy()
         self._rate_limiter = rate_limiter or RateLimiter()
         self._extract = extract
+        self._media = media or HttpMediaFetcher()
         self._sleep = sleep
         self._now = now
         self._rng = rng or random.Random()
@@ -179,6 +193,32 @@ class YtDlpGateway:
         request = ExtractRequest(f"{parsed.url}/videos", flat=True, limit=1)
         channel = self._run("resolve_url", url, request, channel_from_info)
         return ResolvedChannel(channel)
+
+    def open_media(self, fmt: Format, byte_range: ByteRange) -> MediaStream:
+        started_at, started = self._now(), time.monotonic()
+        try:
+            return self._media(fmt, byte_range)
+        except GatewayError as error:
+            self._record("open_media", fmt.itag, started_at, started, 1, error)
+            raise
+
+    def probe_dash_ranges(self, fmt: Format) -> DashRanges | None:
+        started_at, started = self._now(), time.monotonic()
+        reads = 0
+
+        def fetch(byte_range: ByteRange) -> bytes:
+            nonlocal reads
+            reads += 1
+            with self._media(fmt, byte_range) as stream:
+                return stream.read()
+
+        try:
+            ranges = probe_dash_ranges(fetch)
+        except GatewayError as error:
+            self._record("probe_dash_ranges", fmt.itag, started_at, started, reads, error)
+            raise
+        self._record("probe_dash_ranges", fmt.itag, started_at, started, reads, None)
+        return ranges
 
     def _run[T](
         self,

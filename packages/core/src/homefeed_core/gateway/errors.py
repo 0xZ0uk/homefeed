@@ -33,3 +33,18 @@ class RateLimitedError(ExtractionError):
     """YouTube is throttling us (HTTP 429 or a bot check)."""
 
     kind = "rate_limited"
+
+
+class MediaUrlExpiredError(GatewayError):
+    """A stream URL was refused (HTTP 403/410): it expired or was revoked.
+
+    Get fresh URLs with `Gateway.get_formats` and try again.
+    """
+
+    kind = "media_url_expired"
+
+
+class RangeNotSatisfiableError(GatewayError):
+    """The requested byte range starts past the end of the stream (HTTP 416)."""
+
+    kind = "range_not_satisfiable"
