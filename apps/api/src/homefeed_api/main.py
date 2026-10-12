@@ -10,7 +10,16 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from homefeed_core import curation, feeds, playback, poller, ratings, videos, watch_events
+from homefeed_core import (
+    curation,
+    feeds,
+    playback,
+    poller,
+    ranking_models,
+    ratings,
+    videos,
+    watch_events,
+)
 from homefeed_core.db import get_session_factory
 from homefeed_core.embeddings import EmbeddingProvider, get_embedding_provider
 from homefeed_core.gateway import (
@@ -770,3 +779,71 @@ def get_media(
     return StreamingResponse(
         media.body, status_code=media.status, media_type=media.content_type, headers=headers
     )
+
+
+class ModelVersionOut(BaseModel):
+    id: int
+    kind: ranking_models.ModelKind = Field(
+        description="lightgbm once there are enough ratings, else the ridge fallback"
+    )
+    feature_version: int
+    compatible: bool = Field(
+        description="Trained with the current features; only compatible versions can be activated"
+    )
+    spearman: float | None = Field(
+        description="Spearman correlation on the holdout ratings; null when undefined"
+    )
+    mae: float = Field(description="Mean absolute error on the holdout ratings")
+    metrics: dict[str, Any] = Field(description="The full training report")
+    created_at: str = Field(description="When it was trained, ISO 8601 UTC")
+    active: bool = Field(description="Whether it ranks the next feed")
+    activated_at: str | None = Field(description="When it was last activated, ISO 8601 UTC")
+
+
+def _model_version_out(version: ranking_models.ModelVersion) -> ModelVersionOut:
+    return ModelVersionOut(
+        id=version.id,
+        kind=version.kind,
+        feature_version=version.feature_version,
+        compatible=version.compatible,
+        spearman=version.spearman,
+        mae=version.mae,
+        metrics=version.metrics,
+        created_at=version.created_at,
+        active=version.active,
+        activated_at=version.activated_at,
+    )
+
+
+ModelVersionId = Annotated[int, Path(ge=1, description="Model version id")]
+
+
+@app.get("/models", tags=["models"])
+def list_models(session: SessionDep) -> list[ModelVersionOut]:
+    """The stored ranking model versions (the last 10 trained), newest first."""
+    return [_model_version_out(v) for v in ranking_models.list_model_versions(session)]
+
+
+@app.post(
+    "/models/{version_id}/activate",
+    tags=["models"],
+    responses={
+        404: {"model": ErrorDetail, "description": "No such model version"},
+        409: {
+            "model": ErrorDetail,
+            "description": "The version was trained with other features than the current ones",
+        },
+    },
+)
+def activate_model(version_id: ModelVersionId, session: SessionDep) -> ModelVersionOut:
+    """Make a model version the active one, e.g. to roll back to an earlier version.
+
+    The next feed built is ranked with it; feeds already built keep their order.
+    """
+    try:
+        version = ranking_models.activate(session, version_id)
+    except ranking_models.IncompatibleModelError as error:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
+    if version is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Model version not found")
+    return _model_version_out(version)
