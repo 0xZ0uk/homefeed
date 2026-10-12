@@ -10,12 +10,14 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from homefeed_core import feeds
 from homefeed_core.candidates import SUBSCRIPTION, record
+from homefeed_core.composer import ChannelRatings
 from homefeed_core.config import Settings
 from homefeed_core.curation import add_keyword_mute, add_topic
 from homefeed_core.db import open_database
 from homefeed_core.embeddings import EMBEDDING_DIMENSIONS, StubEmbeddingProvider, store_embedding
 from homefeed_core.enricher import Enricher, enrich_candidates, get_features
 from homefeed_core.gateway.fake import FakeGateway, make_channel, make_video
+from homefeed_core.grades import Grade
 from homefeed_core.ranker import SIMILARITY_WEIGHT
 from homefeed_core.ratings import set_rating
 from homefeed_core.watch_events import record_watch_event
@@ -27,7 +29,8 @@ PLAIN = "UC" + "p" * 22
 MUTED = "UC" + "m" * 22
 PINNED = "UC" + "x" * 22
 GONE = "UC" + "g" * 22  # unsubscribed
-SETTINGS = Settings(feed_size=15)
+# Exploration has tests of its own; the rest expect a purely score-ordered feed.
+SETTINGS = Settings(feed_size=15, feed_exploration_slots=0)
 
 
 def vid(channel_id: str, n: int) -> str:
@@ -133,6 +136,36 @@ def test_build_feed_ranks_composes_and_stores(sessions: sessionmaker[Session]) -
             "similarity_features",
         }
         assert feeds.get_feed(session, TODAY) == feed
+
+
+def test_build_feed_stores_exploration_slots(sessions: sessionmaker[Session]) -> None:
+    with sessions.begin() as session:
+        add_videos(session, LOVED, range(4, 10))
+        grades: list[Grade] = ["A", "B--", "C", "S", "F"]  # 5 ratings: not explored
+        for n, grade in enumerate(grades):
+            set_rating(session, vid(LOVED, n), grade)
+        set_rating(session, vid(PLAIN, 0), "D")
+        assert feeds.load_channel_ratings(session) == {
+            LOVED: ChannelRatings(good=3, not_good=2),
+            PLAIN: ChannelRatings(good=0, not_good=1),
+        }
+
+    feed = build(sessions, settings=Settings(feed_size=15, feed_exploration_slots=3))
+
+    explored = [item for item in feed.items if item.is_exploration]
+    # PLAIN is the only non-pinned channel with fewer than 5 ratings (LOVED has 5).
+    assert [(item.position, item.channel_id) for item in explored] == [(2, PLAIN)]
+    assert explored[0].selection_probability == 1.0
+    assert explored[0].explanation.startswith("Exploring: channel with 1 rating")
+    with sessions() as session:
+        stored = session.execute(
+            text(
+                "SELECT video_id, selection_probability FROM feed_items "
+                "WHERE feed_id = :id AND is_exploration = 1"
+            ),
+            {"id": feed.id},
+        ).all()
+    assert stored == [(explored[0].video_id, 1.0)]
 
 
 def test_feed_size_is_exact_with_enough_candidates(sessions: sessionmaker[Session]) -> None:

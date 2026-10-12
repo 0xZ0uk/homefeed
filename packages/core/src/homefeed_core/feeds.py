@@ -20,7 +20,7 @@ Subscription candidates from channels no longer subscribed are left out.
 import json
 import logging
 import random
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -33,6 +33,7 @@ from homefeed_core import curation as curation_prefs
 from homefeed_core import poller, watch_events
 from homefeed_core.candidates import SUBSCRIPTION, list_candidates
 from homefeed_core.composer import (
+    ChannelRatings,
     ComposeSettings,
     FeedSlot,
     VideoRef,
@@ -42,7 +43,7 @@ from homefeed_core.composer import (
 from homefeed_core.config import Settings, get_settings
 from homefeed_core.db import get_session_factory
 from homefeed_core.embeddings import get_embeddings
-from homefeed_core.grades import is_bottom_tier, is_top_tier
+from homefeed_core.grades import is_bottom_tier, is_good, is_top_tier
 from homefeed_core.ranker import (
     ChannelCuration,
     DurationBounds,
@@ -170,9 +171,10 @@ def build_feed(
     slots = compose(
         scored,
         curation,
-        ComposeSettings(size=settings.feed_size),
+        ComposeSettings(size=settings.feed_size, exploration_slots=settings.feed_exploration_slots),
         rng or random.Random(),
         videos=load_video_refs(session, referenced_video_ids(scored)),
+        channel_ratings=load_channel_ratings(session),
     )
     feed_id = _store(session, feed_date, slots)
     feed = _get_feed_by_id(session, feed_id)
@@ -266,6 +268,21 @@ def load_history(session: Session) -> History:
         channel_ratings=dict(channel_ratings),
         n_ratings=n_ratings,
     )
+
+
+def load_channel_ratings(session: Session) -> dict[str, ChannelRatings]:
+    """Good (B-- or higher) and not-good rating counts per channel, for exploration."""
+    rows = session.execute(
+        text("SELECT v.channel_id, r.grade FROM ratings AS r JOIN videos AS v ON v.id = r.video_id")
+    )
+    good: Counter[str] = Counter()
+    not_good: Counter[str] = Counter()
+    for channel_id, grade in rows:
+        (good if is_good(grade) else not_good)[channel_id] += 1
+    return {
+        channel_id: ChannelRatings(good=good[channel_id], not_good=not_good[channel_id])
+        for channel_id in good.keys() | not_good.keys()
+    }
 
 
 def load_rated_tiers(session: Session) -> RatedTiers:
