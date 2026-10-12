@@ -5,6 +5,7 @@ import { LogoutButton } from "#/components/LogoutButton";
 import { MutesTab } from "#/components/MutesTab";
 import { TopicsTab } from "#/components/TopicsTab";
 import { channelsQuery } from "#/server/channels";
+import { displayPrefsQuery } from "#/server/display";
 import { keywordMutesQuery } from "#/server/keyword-mutes";
 import { topicsQuery } from "#/server/topics";
 
@@ -35,7 +36,10 @@ export const Route = createFileRoute("/curation")({
     } else if (deps.tab === "topics") {
       await context.queryClient.ensureQueryData(topicsQuery);
     } else {
-      await context.queryClient.ensureQueryData(channelsQuery);
+      await Promise.all([
+        context.queryClient.ensureQueryData(channelsQuery),
+        context.queryClient.ensureQueryData(displayPrefsQuery),
+      ]);
     }
   },
   component: Curation,

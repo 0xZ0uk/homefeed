@@ -21,7 +21,7 @@ import json
 import logging
 import random
 from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -32,7 +32,13 @@ from sqlalchemy.orm import Session, sessionmaker
 from homefeed_core import curation as curation_prefs
 from homefeed_core import poller, watch_events
 from homefeed_core.candidates import SUBSCRIPTION, list_candidates
-from homefeed_core.composer import ComposeSettings, FeedSlot, compose
+from homefeed_core.composer import (
+    ComposeSettings,
+    FeedSlot,
+    VideoRef,
+    compose,
+    referenced_video_ids,
+)
 from homefeed_core.config import Settings, get_settings
 from homefeed_core.db import get_session_factory
 from homefeed_core.embeddings import get_embeddings
@@ -162,7 +168,11 @@ def build_feed(
         rated_tiers=load_rated_tiers(session),
     )
     slots = compose(
-        scored, curation, ComposeSettings(size=settings.feed_size), rng or random.Random()
+        scored,
+        curation,
+        ComposeSettings(size=settings.feed_size),
+        rng or random.Random(),
+        videos=load_video_refs(session, referenced_video_ids(scored)),
     )
     feed_id = _store(session, feed_date, slots)
     feed = _get_feed_by_id(session, feed_id)
@@ -274,6 +284,23 @@ def load_rated_tiers(session: Session) -> RatedTiers:
             if is_bottom_tier(r.grade) and r.video_id in embeddings
         },
     )
+
+
+def load_video_refs(session: Session, video_ids: Collection[str]) -> dict[str, VideoRef]:
+    """Titles and grades (if rated) of stored videos, for explanations."""
+    if not video_ids:
+        return {}
+    rows = session.execute(
+        text(
+            """
+            SELECT v.id, v.title, r.grade
+            FROM videos AS v LEFT JOIN ratings AS r ON r.video_id = v.id
+            WHERE v.id IN :ids
+            """
+        ).bindparams(bindparam("ids", expanding=True)),
+        {"ids": list(video_ids)},
+    )
+    return {video_id: VideoRef(title, grade) for video_id, title, grade in rows}
 
 
 def load_rank_candidates(session: Session, *, since: datetime | None = None) -> list[RankCandidate]:

@@ -442,3 +442,23 @@ def test_similarity_to_rated_tiers_shapes_ranking(sessions: sessionmaker[Session
     assert first.similarity_features.bottom_tier.max == pytest.approx(0.0)
     for item in feed.items:
         assert item.score == pytest.approx(item.breakdown.final)
+
+
+def test_explanations_name_the_nearest_top_tier_video(sessions: sessionmaker[Session]) -> None:
+    loved = vid(PLAIN, 40)
+    with sessions.begin() as session:
+        session.execute(text("DELETE FROM candidates"))
+        add_videos(session, PLAIN, range(40, 41), seen=NOW - timedelta(days=60))  # old
+        set_rating(session, loved, "A+")
+        store_embedding(session, loved, unit(0))
+        add_videos(session, PLAIN, range(41, 42))
+        store_embedding(session, vid(PLAIN, 41), unit(0))
+
+    feed = build(sessions)
+
+    assert [item.explanation for item in feed.items] == [
+        "New from your subscriptions · similar to Video 40 (A+)"
+    ]
+    with sessions.begin() as session:
+        stored = session.execute(text("SELECT explanation FROM feed_items")).scalar_one()
+    assert stored == feed.items[0].explanation

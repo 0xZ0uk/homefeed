@@ -30,6 +30,7 @@ from homefeed_core.grades import GRADES, is_top_tier
 logger = logging.getLogger(__name__)
 
 SUBSCRIPTION = "subscription"
+# Related videos of a top-tier rated video; source_detail is that video's id (Milestone 2).
 RELATED = "related"
 
 
