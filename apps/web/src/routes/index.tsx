@@ -3,6 +3,7 @@ import { queryOptions, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { createServerFn } from "@tanstack/react-start";
 
+import { LogoutButton } from "#/components/LogoutButton";
 import { apiClient } from "#/server/api";
 
 const getHealth = createServerFn({ method: "GET" }).handler(async () => {
@@ -29,7 +30,10 @@ function Home() {
 function ApiStatus({ status }: { status: string }) {
   return (
     <main className="p-8">
-      <h1 className="text-4xl font-bold">Homefeed</h1>
+      <header className="flex items-baseline justify-between">
+        <h1 className="text-4xl font-bold">Homefeed</h1>
+        <LogoutButton />
+      </header>
       <p className="mt-4">API: {status}</p>
     </main>
   );
