@@ -35,6 +35,7 @@ from homefeed_core.candidates import SUBSCRIPTION, list_candidates
 from homefeed_core.composer import ComposeSettings, FeedSlot, compose
 from homefeed_core.config import Settings, get_settings
 from homefeed_core.db import get_session_factory
+from homefeed_core.embeddings import get_embeddings
 from homefeed_core.ranker import (
     ChannelCuration,
     DurationBounds,
@@ -144,6 +145,7 @@ def build_feed(
     pool = load_rank_candidates(session, since=now - timedelta(days=settings.feed_candidate_days))
     # Uploads of channels unsubscribed since they were polled no longer belong.
     pool = [c for c in pool if c.source != SUBSCRIPTION or c.channel_id in curation]
+    topics = curation_prefs.topic_vectors(session, now=now)
     scored = rank(
         pool,
         curation=curation,
@@ -152,6 +154,8 @@ def build_feed(
             settings.feed_min_duration_seconds, settings.feed_max_duration_seconds
         ),
         keyword_mutes=KeywordMutes(curation_prefs.muted_keywords(session)),
+        topics=topics,
+        embeddings=get_embeddings(session, [c.video_id for c in pool]) if topics else None,
     )
     slots = compose(
         scored, curation, ComposeSettings(size=settings.feed_size), rng or random.Random()

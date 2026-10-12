@@ -11,9 +11,9 @@ from sqlalchemy.orm import Session, sessionmaker
 from homefeed_core import feeds
 from homefeed_core.candidates import SUBSCRIPTION, record
 from homefeed_core.config import Settings
-from homefeed_core.curation import add_keyword_mute
+from homefeed_core.curation import add_keyword_mute, add_topic
 from homefeed_core.db import open_database
-from homefeed_core.embeddings import StubEmbeddingProvider
+from homefeed_core.embeddings import StubEmbeddingProvider, store_embedding
 from homefeed_core.enricher import Enricher, enrich_candidates, get_features
 from homefeed_core.gateway.fake import FakeGateway, make_channel, make_video
 from homefeed_core.ratings import set_rating
@@ -209,6 +209,70 @@ def test_muted_keywords_are_left_out(sessions: sessionmaker[Session]) -> None:
     feed = build(sessions)
 
     assert [item.video_id for item in feed.items] == [vid(LOVED, 32)]
+
+
+def test_topic_boosts_reorder_and_appear_in_the_breakdown(
+    sessions: sessionmaker[Session],
+) -> None:
+    embedder = StubEmbeddingProvider(
+        vectors={
+            "woodworking": [1.0, 0.0, 0.0] + [0.0] * 381,
+            "drama": [0.0, 1.0, 0.0] + [0.0] * 381,
+        }
+    )
+    with sessions.begin() as session:
+        session.execute(text("DELETE FROM candidates"))
+        add_videos(session, PLAIN, range(50, 54))
+        for n, vector in [(50, [0.0, 1.0, 0.0]), (51, [0.0, 0.0, 1.0]), (52, [1.0, 0.0, 0.0])]:
+            store_embedding(session, vid(PLAIN, n), vector + [0.0] * 381)
+        # 53 has no embedding (not enriched yet): no topic boosts.
+        add_topic(session, embedder, name="Woodworking", description="woodworking", weight=0.6)
+        add_topic(
+            session,
+            embedder,
+            name="Drama",
+            description="drama",
+            weight=-1.0,
+            decay=True,
+            now=NOW - timedelta(days=30),
+        )
+
+    feed = build(sessions, settings=Settings(feed_size=15))
+
+    plain = [item for item in feed.items if item.channel_id == PLAIN]
+    by_id = {item.video_id: item for item in plain}
+    # At most 2 per channel: the boosted one, then the newer unboosted.
+    assert [item.video_id for item in plain] == [vid(PLAIN, 52), vid(PLAIN, 53)]
+    assert by_id[vid(PLAIN, 52)].breakdown.topics == {"Woodworking": pytest.approx(0.6)}
+    assert by_id[vid(PLAIN, 53)].breakdown.topics == {}
+    assert by_id[vid(PLAIN, 52)].score == pytest.approx(0.6)
+    with sessions() as session:
+        stored = session.execute(
+            text("SELECT breakdown FROM feed_items WHERE video_id = :id"), {"id": vid(PLAIN, 52)}
+        ).scalar_one()
+    assert json.loads(stored)["topics"] == {"Woodworking": pytest.approx(0.6)}
+
+
+def test_decayed_suppression(sessions: sessionmaker[Session]) -> None:
+    embedder = StubEmbeddingProvider(vectors={"drama": [1.0] + [0.0] * 383})
+    with sessions.begin() as session:
+        session.execute(text("DELETE FROM candidates"))
+        add_videos(session, PLAIN, range(60, 61))
+        store_embedding(session, vid(PLAIN, 60), [1.0] + [0.0] * 383)
+        add_topic(
+            session,
+            embedder,
+            name="Drama",
+            description="drama",
+            weight=-1.0,
+            decay=True,
+            now=NOW - timedelta(days=30),
+        )
+
+    [item] = build(sessions).items
+
+    assert item.breakdown.topics == {"Drama": pytest.approx(-0.5)}
+    assert item.score == pytest.approx(-0.5)
 
 
 def test_candidate_window(sessions: sessionmaker[Session]) -> None:

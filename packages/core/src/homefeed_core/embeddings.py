@@ -19,11 +19,14 @@ import random
 import struct
 import threading
 from collections.abc import Iterable, Mapping, Sequence
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
+
+from homefeed_core.config import get_settings
 
 if TYPE_CHECKING:
     from sentence_transformers import SentenceTransformer
@@ -103,6 +106,20 @@ class SentenceTransformerProvider:
         return self._loaded
 
 
+@lru_cache
+def get_embedding_provider() -> SentenceTransformerProvider:
+    """The process-wide production provider (`EMBEDDING_MODEL`, cached in DATA_DIR/models).
+
+    Shared so a process loads the model at most once, and only when it first embeds
+    something: the worker for videos and topics, the API only when a topic's
+    description is saved.
+    """
+    settings = get_settings()
+    return SentenceTransformerProvider(
+        settings.embedding_model, cache_dir=settings.data_dir / "models"
+    )
+
+
 class StubEmbeddingProvider:
     """Deterministic pseudo-random unit vectors from a hash of each text. For tests.
 
@@ -164,7 +181,7 @@ def store_embedding(session: Session, video_id: str, embedding: Sequence[float])
     session.execute(text("DELETE FROM video_embeddings WHERE video_id = :id"), {"id": video_id})
     session.execute(
         text("INSERT INTO video_embeddings (video_id, embedding) VALUES (:id, :embedding)"),
-        {"id": video_id, "embedding": _serialize(embedding)},
+        {"id": video_id, "embedding": serialize_embedding(embedding)},
     )
 
 
@@ -173,7 +190,7 @@ def get_embedding(session: Session, video_id: str) -> Embedding | None:
     blob = session.execute(
         text("SELECT embedding FROM video_embeddings WHERE video_id = :id"), {"id": video_id}
     ).scalar_one_or_none()
-    return None if blob is None else _deserialize(blob)
+    return None if blob is None else deserialize_embedding(blob)
 
 
 def get_embeddings(session: Session, video_ids: Iterable[str]) -> dict[str, Embedding]:
@@ -187,12 +204,14 @@ def get_embeddings(session: Session, video_ids: Iterable[str]) -> dict[str, Embe
         ),
         {"ids": ids},
     )
-    return {video_id: _deserialize(blob) for video_id, blob in rows}
+    return {video_id: deserialize_embedding(blob) for video_id, blob in rows}
 
 
-def _serialize(embedding: Sequence[float]) -> bytes:
+def serialize_embedding(embedding: Sequence[float]) -> bytes:
+    """`embedding` as little-endian float32s, the format sqlite-vec stores."""
     return struct.pack(f"<{len(embedding)}f", *embedding)
 
 
-def _deserialize(blob: bytes) -> Embedding:
+def deserialize_embedding(blob: bytes) -> Embedding:
+    """The embedding stored in `blob` by `serialize_embedding`."""
     return struct.unpack(f"<{len(blob) // 4}f", blob)
