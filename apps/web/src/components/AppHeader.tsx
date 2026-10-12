@@ -22,6 +22,12 @@ export function AppHeader({ title = "Homefeed" }: { title?: string }) {
           Curation
         </Link>
         <Link
+          to="/insights"
+          className="underline aria-[current=page]:font-medium aria-[current=page]:no-underline"
+        >
+          Insights
+        </Link>
+        <Link
           to="/models"
           className="underline aria-[current=page]:font-medium aria-[current=page]:no-underline"
         >
