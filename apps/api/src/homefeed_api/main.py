@@ -1,14 +1,15 @@
-from collections.abc import AsyncIterator, Iterator
+import datetime as dt
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager
 from functools import lru_cache
 from typing import Annotated, Any, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Path, Response, status
+from fastapi import Depends, FastAPI, HTTPException, Path, Query, Response, status
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from homefeed_core import curation, ratings
+from homefeed_core import curation, feeds, poller, ratings
 from homefeed_core.db import get_session_factory
 from homefeed_core.gateway import (
     Gateway,
@@ -49,8 +50,17 @@ def get_gateway() -> Gateway:
     return create_gateway()
 
 
+def get_feed_poll() -> Callable[[], object] | None:
+    """What `POST /feed/refresh` runs to poll subscriptions before building the feed.
+
+    Tests override this dependency so a refresh doesn't fetch RSS feeds.
+    """
+    return poller.poll_due_channels
+
+
 SessionDep = Annotated[Session, Depends(get_session)]
 GatewayDep = Annotated[Gateway, Depends(get_gateway)]
+FeedPollDep = Annotated[Callable[[], object] | None, Depends(get_feed_poll)]
 VideoId = Annotated[str, Path(pattern=r"^[A-Za-z0-9_-]{11}$", description="YouTube video id")]
 ChannelId = Annotated[
     str, Path(pattern=r"^UC[A-Za-z0-9_-]{22}$", description="YouTube channel id (UC...)")
@@ -176,3 +186,125 @@ def unsubscribe_channel(channel_id: ChannelId, session: SessionDep) -> Response:
     if not curation.unsubscribe(session, channel_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Channel not subscribed")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+class ScoreBreakdownOut(BaseModel):
+    """How an item's score was made: `alpha * model + channel + sum(topics) = final`."""
+
+    model: float
+    alpha: float
+    channel: float
+    topics: dict[str, float]
+    final: float
+
+
+class FeedItemOut(BaseModel):
+    id: int
+    position: int = Field(description="0-based position in the feed")
+    video_id: str
+    title: str
+    description: str | None
+    duration_seconds: int | None = Field(description="Unknown for videos only seen in RSS")
+    published_at: str | None = Field(description="Upload time, ISO 8601 UTC")
+    thumbnail_url: str | None
+    view_count: int | None
+    channel_id: str
+    channel_title: str
+    channel_handle: str | None
+    channel_thumbnail_url: str | None
+    source: str
+    source_detail: str | None
+    score: float
+    breakdown: ScoreBreakdownOut
+    explanation: str
+    is_pinned: bool
+    is_exploration: bool
+    selection_probability: float | None
+    dismissed_at: str | None
+    dismiss_reason: str | None
+
+
+class FeedOut(BaseModel):
+    id: int
+    date: dt.date = Field(description="Local calendar date the feed is for")
+    created_at: str = Field(description="ISO 8601 UTC")
+    model_version: str | None = Field(description="None while ranking is rules-only")
+    items: list[FeedItemOut]
+
+
+class FeedSummaryOut(BaseModel):
+    id: int
+    date: dt.date
+    created_at: str
+    model_version: str | None
+    item_count: int
+
+
+def _feed_out(feed: feeds.Feed) -> FeedOut:
+    return FeedOut(
+        id=feed.id,
+        date=feed.date,
+        created_at=feed.created_at,
+        model_version=feed.model_version,
+        items=[
+            FeedItemOut.model_validate(
+                {
+                    **vars(item),
+                    "breakdown": ScoreBreakdownOut(
+                        model=item.breakdown.model,
+                        alpha=item.breakdown.alpha,
+                        channel=item.breakdown.channel,
+                        topics=dict(item.breakdown.topics),
+                        final=item.breakdown.final,
+                    ),
+                }
+            )
+            for item in feed.items
+        ],
+    )
+
+
+FEED_NOT_FOUND: dict[int | str, dict[str, Any]] = {
+    404: {"model": ErrorDetail, "description": "No feed has been built for the date"}
+}
+
+
+def _feed_or_404(session: Session, feed_date: dt.date) -> FeedOut:
+    feed = feeds.get_feed(session, feed_date)
+    if feed is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"No feed for {feed_date.isoformat()}")
+    return _feed_out(feed)
+
+
+@app.get("/feed/today", tags=["feed"], responses=FEED_NOT_FOUND)
+def get_today_feed(session: SessionDep) -> FeedOut:
+    """Today's feed (local date): the latest one built today."""
+    return _feed_or_404(session, feeds.local_today())
+
+
+@app.get("/feed/{feed_date}", tags=["feed"], responses=FEED_NOT_FOUND)
+def get_feed(
+    feed_date: Annotated[dt.date, Path(description="Local date, YYYY-MM-DD")], session: SessionDep
+) -> FeedOut:
+    """The latest feed built for a date."""
+    return _feed_or_404(session, feed_date)
+
+
+@app.get("/feeds", tags=["feed"])
+def list_feeds(
+    session: SessionDep, limit: Annotated[int, Query(ge=1, le=365)] = 30
+) -> list[FeedSummaryOut]:
+    """Feed history: the latest feed of each date, newest first."""
+    return [
+        FeedSummaryOut.model_validate(vars(summary))
+        for summary in feeds.list_feeds(session, limit=limit)
+    ]
+
+
+@app.post("/feed/refresh", tags=["feed"])
+def refresh_feed(poll: FeedPollDep) -> FeedOut:
+    """Poll due subscriptions, then build and store a new feed for today.
+
+    A failed poll doesn't fail the refresh; the feed is built from stored candidates.
+    """
+    return _feed_out(feeds.refresh_feed(poll=poll))
