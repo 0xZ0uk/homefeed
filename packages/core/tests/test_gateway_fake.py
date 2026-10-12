@@ -10,7 +10,13 @@ from homefeed_core.gateway import (
     UnavailableError,
     UnsupportedUrlError,
 )
-from homefeed_core.gateway.fake import FakeGateway, make_channel, make_format, make_video
+from homefeed_core.gateway.fake import (
+    FakeGateway,
+    make_captions,
+    make_channel,
+    make_format,
+    make_video,
+)
 
 CHANNEL = make_channel("UC" + "a" * 22, title="Woodworking", handle="@wood")
 
@@ -29,6 +35,19 @@ def gateway() -> FakeGateway:
 def test_is_a_gateway(gateway: FakeGateway) -> None:
     typed: Gateway = gateway
     assert typed is gateway
+
+
+def test_serves_added_captions(gateway: FakeGateway) -> None:
+    captions = make_captions("aaaaaaaaaaa", ["Hello.", "Today: dovetails."])
+    gateway.add_captions(captions)
+
+    assert gateway.get_captions("aaaaaaaaaaa") == captions
+    assert captions.text() == "Hello. Today: dovetails."
+    assert captions.text(until_seconds=5) == "Hello."
+    assert gateway.get_captions("bbbbbbbbbbb") is None
+    with pytest.raises(UnavailableError):
+        gateway.get_captions("zzzzzzzzzzz")
+    assert ("get_captions", "aaaaaaaaaaa") in gateway.calls
 
 
 def test_serves_added_videos_and_formats(gateway: FakeGateway) -> None:
