@@ -3,13 +3,14 @@
 Pure functions over plain dicts, so they are tested against recorded responses.
 """
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, MutableMapping
 from datetime import UTC, datetime
 from typing import Any, cast
 from urllib.parse import parse_qs, urlsplit
 
 from homefeed_core.gateway.errors import ExtractionError
 from homefeed_core.gateway.models import (
+    ByteRange,
     Channel,
     ChannelUploads,
     Chapter,
@@ -56,6 +57,75 @@ def formats_from_info(info: Info) -> list[Format]:
             if fmt is not None:
                 formats.append(fmt)
     return formats
+
+
+# DASH byte ranges. InnerTube's player response has `initRange`/`indexRange` for every
+# adaptive stream, but yt-dlp drops them; `ytdlp.py` copies them onto its format dicts
+# as `init_range`/`index_range` ({"start": int, "end": int}, inclusive) with these.
+
+type DashRanges = dict[tuple[str, str, str], tuple[dict[str, int], dict[str, int]]]
+
+
+def dash_ranges(player_responses: Iterable[Any]) -> DashRanges:
+    """Index the ranges in raw player responses by (itag, "lmt"|"clen", value).
+
+    One itag can name several files (DRC audio, dubbed tracks, re-encodes) with
+    different ranges, so a stream is identified by its last-modified time, or by its
+    length when that is unambiguous.
+    """
+    ranges: DashRanges = {}
+    conflicts: set[tuple[str, str, str]] = set()
+    for response in player_responses:
+        if not isinstance(response, Mapping):
+            continue
+        streaming = cast(Info, response).get("streamingData")
+        if not isinstance(streaming, Mapping):
+            continue
+        for raw in _list(cast(Info, streaming), "adaptiveFormats"):
+            if not isinstance(raw, Mapping):
+                continue
+            stream = cast(Info, raw)
+            init, index = _raw_range(stream, "initRange"), _raw_range(stream, "indexRange")
+            if init is None or index is None or stream.get("itag") is None:
+                continue
+            itag = str(stream["itag"])
+            for field_name, raw_key in (("lmt", "lastModified"), ("clen", "contentLength")):
+                value = stream.get(raw_key)
+                if value is None:
+                    continue
+                key = (itag, field_name, str(value))
+                if ranges.setdefault(key, (init, index)) != (init, index):
+                    conflicts.add(key)
+    for key in conflicts:
+        del ranges[key]
+    return ranges
+
+
+def add_dash_ranges(fmt: MutableMapping[str, Any], ranges: DashRanges) -> None:
+    """Set `init_range`/`index_range` on a yt-dlp format dict whose stream is in `ranges`."""
+    url, format_id = fmt.get("url"), fmt.get("format_id")
+    if not isinstance(url, str) or not isinstance(format_id, str):
+        return
+    itag = format_id.split("-")[0]
+    query = parse_qs(urlsplit(url).query)
+    for field_name in ("lmt", "clen"):
+        for value in query.get(field_name, []):
+            found = ranges.get((itag, field_name, value))
+            if found is not None:
+                fmt["init_range"], fmt["index_range"] = dict(found[0]), dict(found[1])
+                return
+
+
+def _raw_range(stream: Info, key: str) -> dict[str, int] | None:
+    value = stream.get(key)
+    if not isinstance(value, Mapping):
+        return None
+    bounds = cast(Info, value)
+    try:
+        start, end = int(bounds["start"]), int(bounds["end"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return {"start": start, "end": end} if 0 <= start <= end else None
 
 
 def channel_from_info(info: Info) -> Channel:
@@ -142,7 +212,20 @@ def _format(raw: Info) -> Format | None:
             if isinstance(headers, Mapping)
             else {}
         ),
+        init_range=_byte_range(raw, "init_range"),
+        index_range=_byte_range(raw, "index_range"),
     )
+
+
+def _byte_range(raw: Info, key: str) -> ByteRange | None:
+    value = raw.get(key)
+    if not isinstance(value, Mapping):
+        return None
+    bounds = cast(Info, value)
+    start, end = _int(bounds, "start"), _int(bounds, "end")
+    if start is None or end is None or not 0 <= start <= end:
+        return None
+    return ByteRange(start, end)
 
 
 def _codec(raw: Info, key: str) -> str | None:

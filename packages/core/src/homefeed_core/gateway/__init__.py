@@ -22,6 +22,7 @@ from homefeed_core.gateway.events import (
 )
 from homefeed_core.gateway.interface import DEFAULT_UPLOADS_LIMIT, Gateway
 from homefeed_core.gateway.models import (
+    ByteRange,
     Channel,
     ChannelUploads,
     Chapter,
@@ -40,6 +41,7 @@ from homefeed_core.gateway.ytdlp import YtDlpGateway
 
 __all__ = [
     "DEFAULT_UPLOADS_LIMIT",
+    "ByteRange",
     "Channel",
     "ChannelUploads",
     "Chapter",
