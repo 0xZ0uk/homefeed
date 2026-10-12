@@ -45,6 +45,10 @@ def table_names(path: Path) -> set[str]:
     return {row[0] for row in rows}
 
 
+def bundled_versions() -> list[int]:
+    return [m.version for m in load_migrations()]
+
+
 def recorded_versions(path: Path) -> list[int]:
     conn = connect(path)
     try:
