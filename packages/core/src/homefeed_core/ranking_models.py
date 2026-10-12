@@ -11,6 +11,8 @@ trainer (homefeed_core.trainer) fits them; everything else loads and predicts:
         scores = active.model.predict([ModelInput.for_candidate(...), ...])
         feed_model_version = str(active.version.id)
 
+The feed build hands `ranker_model(active.model, now=now)` to the ranker.
+
 Files are JSON (LightGBM's text model or the ridge coefficients, plus the feature names
 and `FEATURE_VERSION`) in `DATA_DIR/ranking_models/`, named in `model_versions.path`
 relative to `DATA_DIR`. A model trained with other features than the current
@@ -40,6 +42,7 @@ from sqlalchemy.orm import Session
 from homefeed_core.config import get_settings
 from homefeed_core.gateway.events import format_timestamp
 from homefeed_core.model_features import FEATURE_NAMES, FEATURE_VERSION, ModelInput, feature_matrix
+from homefeed_core.ranker import Model, ModelCandidate
 
 logger = logging.getLogger(__name__)
 
@@ -162,6 +165,23 @@ class RidgeModel(RankingModel):
             "coef": self.coef.tolist(),
             "intercept": self.intercept,
         }
+
+
+def ranker_model(model: RankingModel, *, now: datetime) -> Model:
+    """`model` as the ranker's `Model`: scores each batch of candidates with one
+    `predict` call, with upload ages measured at `now`."""
+
+    def score(items: Sequence[ModelCandidate]) -> list[float]:
+        return model.predict(
+            [
+                ModelInput.for_candidate(
+                    item.candidate, item.similarity, item.embedding, item.channel_score, now=now
+                )
+                for item in items
+            ]
+        )
+
+    return score
 
 
 def _standardize(features: Matrix, mean: Vector, scale: Vector) -> Matrix:
