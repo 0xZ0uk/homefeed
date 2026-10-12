@@ -14,7 +14,9 @@ gets features (from its metadata alone). Missing captions are looked for again o
 automatic captions some time after publishing), and failed caption fetches are retried
 after the same delay.
 
-The worker calls `enrich_candidates` before ranking.
+The worker calls `enrich_candidates` before ranking. It also enriches the videos rated
+top or bottom tier, which the ranker's similarity features compare candidates with:
+a video can be rated without ever being a candidate (e.g. opened from a pasted URL).
 """
 
 import json
@@ -40,6 +42,7 @@ from homefeed_core.embeddings import (
 )
 from homefeed_core.gateway import Gateway, GatewayError, Video, create_gateway
 from homefeed_core.gateway.events import format_timestamp
+from homefeed_core.ratings import tier_rated_video_ids
 from homefeed_core.videos import store_video
 
 logger = logging.getLogger(__name__)
@@ -288,13 +291,15 @@ def enrich_candidates(
     now: datetime | None = None,
 ) -> EnrichReport:
     """Enrich the candidates the next feed will rank (first seen within
-    `FEED_CANDIDATE_DAYS`), newest first. Up-to-date ones are skipped."""
+    `FEED_CANDIDATE_DAYS`), newest first, then the top-tier and bottom-tier rated videos
+    the ranker compares them with. Up-to-date ones are skipped."""
     enricher = enricher or get_enricher()
     sessions = sessions or get_session_factory()
     settings = settings or get_settings()
     since = (now or datetime.now(UTC)) - timedelta(days=settings.feed_candidate_days)
     with sessions() as session:
         video_ids = [candidate.video_id for candidate in list_candidates(session, since=since)]
+        video_ids += tier_rated_video_ids(session)
     return enricher.enrich_many(video_ids)
 
 

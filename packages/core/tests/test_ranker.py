@@ -1,3 +1,4 @@
+import json
 import math
 from typing import Any
 
@@ -6,17 +7,24 @@ import pytest
 from homefeed_core.grades import grade_value
 from homefeed_core.ranker import (
     CHANNEL_PRIOR_WEIGHT,
+    SIMILARITY_FLOOR,
+    SIMILARITY_WEIGHT,
     ChannelCuration,
     DurationBounds,
     FilterReason,
     History,
     KeywordMutes,
     RankCandidate,
+    RatedTiers,
     ScoreBreakdown,
+    SimilarityFeatures,
+    TierSimilarity,
     alpha,
     channel_score,
     filter_reason,
     rank,
+    similarity_features,
+    similarity_score,
 )
 
 CHANNEL = "UC" + "a" * 22
@@ -191,22 +199,168 @@ def test_breakdown_sums_to_final_score() -> None:
     history = History(channel_ratings={CHANNEL: [0.2, -0.6, 1.0]}, n_ratings=30)
     videos = [candidate("a"), candidate("b", OTHER)]
 
-    for model in (None, lambda _: 0.7):
+    for model in (None, lambda _c, _f: 0.7):
         for item in rank(videos, curation=curation, history=history, model=model):
             b = item.breakdown
-            parts = b.alpha * b.model + b.channel + sum(b.topics.values())
+            parts = b.alpha * b.model + b.channel + b.similarity + sum(b.topics.values())
             assert math.isclose(item.score, parts)
             assert b.to_dict()["final"] == item.score
 
 
 def test_breakdown_with_model_and_topics() -> None:
-    breakdown = ScoreBreakdown(model=0.5, alpha=0.4, channel=0.1, topics={"woodworking": 0.2})
+    breakdown = ScoreBreakdown(
+        model=0.5, alpha=0.4, channel=0.1, similarity=0.05, topics={"woodworking": 0.2}
+    )
 
-    assert breakdown.final == pytest.approx(0.2 + 0.1 + 0.2)
+    assert breakdown.final == pytest.approx(0.2 + 0.1 + 0.05 + 0.2)
     assert breakdown.to_dict() == {
         "model": 0.5,
         "alpha": 0.4,
         "channel": 0.1,
+        "similarity": 0.05,
         "topics": {"woodworking": 0.2},
         "final": breakdown.final,
+        "similarity_features": None,
     }
+    assert ScoreBreakdown.from_dict(breakdown.to_dict()) == breakdown
+
+
+def test_breakdown_reads_dicts_stored_before_similarity() -> None:
+    old = {"model": 0.0, "alpha": 0.0, "channel": 0.4, "topics": {}, "final": 0.4}
+
+    assert ScoreBreakdown.from_dict(old) == ScoreBreakdown(channel=0.4)
+
+
+# Similarity features, with synthetic embeddings: unit axes and mixes of them.
+
+
+def axis(i: int, dimensions: int = 4) -> tuple[float, ...]:
+    return tuple(1.0 if j == i else 0.0 for j in range(dimensions))
+
+
+def mix(*weights: float) -> tuple[float, ...]:
+    return tuple(weights)
+
+
+TIERS = RatedTiers(
+    top={"loved1": axis(0), "loved2": axis(1)},
+    bottom={"hated": axis(3)},
+)
+
+
+def test_similarity_features_max_and_mean_per_tier() -> None:
+    features = similarity_features(mix(3, 4, 0, 0), TIERS)  # cos 0.6 to axis 0, 0.8 to 1
+
+    assert features.top_tier is not None and features.bottom_tier is not None
+    assert features.top_tier.max == pytest.approx(0.8)
+    assert features.top_tier.mean == pytest.approx(0.7)
+    assert features.top_tier.nearest_video_id == "loved2"
+    assert features.bottom_tier.max == pytest.approx(0.0)
+    assert features.bottom_tier.mean == pytest.approx(0.0)
+    assert features.bottom_tier.nearest_video_id == "hated"
+
+
+def test_similarity_is_cosine_regardless_of_vector_length() -> None:
+    features = similarity_features(mix(10, 0, 0, 0), RatedTiers(top={"a": mix(0.5, 0.5, 0, 0)}))
+
+    assert features.top_tier is not None
+    assert features.top_tier.max == pytest.approx(math.sqrt(0.5))
+    assert features.bottom_tier is None
+
+
+def test_similarity_features_without_rated_tiers() -> None:
+    assert similarity_features(axis(0), RatedTiers()) == SimilarityFeatures(None, None)
+    assert similarity_score(SimilarityFeatures(None, None)) == 0.0
+    assert similarity_score(None) == 0.0
+
+
+def test_similarity_score_counts_closeness_above_the_floor() -> None:
+    def features(top: float | None, bottom: float | None) -> SimilarityFeatures:
+        return SimilarityFeatures(
+            None if top is None else TierSimilarity(top, top, "t"),
+            None if bottom is None else TierSimilarity(bottom, bottom, "b"),
+        )
+
+    assert similarity_score(features(1.0, None)) == pytest.approx(SIMILARITY_WEIGHT)
+    assert similarity_score(features(None, 1.0)) == pytest.approx(-SIMILARITY_WEIGHT)
+    assert similarity_score(features(SIMILARITY_FLOOR, 0.0)) == 0.0
+    assert similarity_score(features(0.65, 0.2)) == pytest.approx(SIMILARITY_WEIGHT * 0.5)
+    assert similarity_score(features(0.65, 0.65)) == pytest.approx(0.0)
+    assert similarity_score(features(-0.5, -0.9)) == 0.0
+
+
+def test_rank_uses_similarity_to_rated_tiers() -> None:
+    videos = [
+        candidate("like_hated", channel_id=OTHER),
+        candidate("unrelated"),
+        candidate("unenriched"),
+        candidate("like_loved", channel_id=OTHER),
+    ]
+    embeddings = {
+        "like_loved": mix(1, 0.1, 0, 0),
+        "unrelated": axis(2),
+        "like_hated": mix(0, 0, 0.1, 1),
+    }
+
+    scored = rank(videos, curation={}, history=NO_HISTORY, embeddings=embeddings, rated_tiers=TIERS)
+
+    assert [item.candidate.video_id for item in scored] == [
+        "like_loved",
+        "unrelated",
+        "unenriched",
+        "like_hated",
+    ]
+    by_id = {item.candidate.video_id: item.breakdown for item in scored}
+    assert by_id["like_loved"].similarity > 0.4
+    assert by_id["like_hated"].similarity < -0.4
+    assert by_id["unrelated"].similarity == 0.0
+    assert by_id["unenriched"].similarity == 0.0
+    assert by_id["unenriched"].similarity_features is None
+    loved = by_id["like_loved"].similarity_features
+    assert loved is not None and loved.top_tier is not None
+    assert loved.top_tier.nearest_video_id == "loved1"
+    assert loved == similarity_features(embeddings["like_loved"], TIERS)
+    for item in scored:
+        b = item.breakdown
+        assert item.score == pytest.approx(b.channel + b.similarity)
+
+
+def test_similarity_shows_in_breakdown_dict() -> None:
+    [scored] = rank(
+        [candidate()],
+        curation={},
+        history=NO_HISTORY,
+        embeddings={"v1": mix(3, 4, 0, 0)},
+        rated_tiers=TIERS,
+    )
+    data = scored.breakdown.to_dict()
+
+    assert data["similarity"] == scored.breakdown.similarity
+    assert data["similarity_features"] == {
+        "top_tier": {
+            "max": pytest.approx(0.8),
+            "mean": pytest.approx(0.7),
+            "nearest_video_id": "loved2",
+        },
+        "bottom_tier": {"max": 0.0, "mean": 0.0, "nearest_video_id": "hated"},
+    }
+    assert ScoreBreakdown.from_dict(json.loads(json.dumps(data))) == scored.breakdown
+
+
+def test_model_gets_similarity_features() -> None:
+    seen: dict[str, SimilarityFeatures | None] = {}
+
+    def model(c: RankCandidate, features: SimilarityFeatures | None) -> float:
+        seen[c.video_id] = features
+        return 0.0
+
+    rank(
+        [candidate("a"), candidate("b")],
+        curation={},
+        history=NO_HISTORY,
+        embeddings={"a": axis(0)},
+        rated_tiers=TIERS,
+        model=model,
+    )
+
+    assert seen == {"a": similarity_features(axis(0), TIERS), "b": None}
