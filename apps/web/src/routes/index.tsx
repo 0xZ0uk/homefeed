@@ -1,6 +1,6 @@
 import { health } from "@homefeed/api-client";
 import { queryOptions, useSuspenseQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { Link, createFileRoute } from "@tanstack/react-router";
 import { createServerFn } from "@tanstack/react-start";
 
 import { LogoutButton } from "#/components/LogoutButton";
@@ -32,7 +32,12 @@ function ApiStatus({ status }: { status: string }) {
     <main className="p-8">
       <header className="flex items-baseline justify-between">
         <h1 className="text-4xl font-bold">Homefeed</h1>
-        <LogoutButton />
+        <nav className="flex items-baseline gap-4">
+          <Link to="/curation" className="underline">
+            Curation
+          </Link>
+          <LogoutButton />
+        </nav>
       </header>
       <p className="mt-4">API: {status}</p>
     </main>
