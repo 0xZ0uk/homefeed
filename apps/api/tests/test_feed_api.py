@@ -40,6 +40,8 @@ def client(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, poll: PollRecorder
 ) -> Iterator[TestClient]:
     monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "homefeed.sqlite"))
+    # A purely score-ordered feed; test_refresh_with_exploration_slots turns them on.
+    monkeypatch.setenv("FEED_EXPLORATION_SLOTS", "0")
     get_settings.cache_clear()
     get_session_factory.cache_clear()
     app.dependency_overrides[get_gateway] = FakeGateway
@@ -156,6 +158,25 @@ def test_refresh_polls_then_builds_todays_feed(client: TestClient, poll: PollRec
     durations = {item["video_id"]: item["duration_seconds"] for item in body["items"]}
     assert durations["w0000000000"] == 600
     assert durations["w0000000001"] is None  # RSS-only videos have no duration
+
+
+def test_refresh_with_exploration_slots(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FEED_EXPLORATION_SLOTS", "1")
+    get_settings.cache_clear()
+    seed()
+
+    response = client.post("/feed/refresh")
+
+    assert response.status_code == 200, response.text
+    items = response.json()["items"]
+    explored = [item for item in items if item["is_exploration"]]
+    assert len(explored) == 1
+    assert items[0] == explored[0]  # exploration comes before the top-scored items
+    assert 0.0 < explored[0]["selection_probability"] <= 1.0
+    assert explored[0]["explanation"].startswith("Exploring: new channel")
+    assert all(item["selection_probability"] is None for item in items[1:])
 
 
 def test_refresh_survives_a_failing_poll(client: TestClient, poll: PollRecorder) -> None:
