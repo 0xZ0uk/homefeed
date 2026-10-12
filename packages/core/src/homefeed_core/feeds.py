@@ -2,7 +2,8 @@
 
 `build_feed` gathers recent candidates, curation and the user's history from the
 database, runs the pure ranker and composer, and stores the result as a new feed for
-the date. `refresh_feed` polls subscriptions first; the worker runs it daily at
+the date. `refresh_feed` polls subscriptions first (and, in the worker, enriches the
+candidates: see homefeed_core.enricher); the worker runs it daily at
 `FEED_REFRESH_TIME` and `POST /feed/refresh` can run it on demand. `get_feed` and
 `list_feeds` read feeds back with their items joined to video and channel info.
 
@@ -101,13 +102,15 @@ def refresh_feed(
     *,
     sessions: sessionmaker[Session] | None = None,
     poll: Callable[[], object] | None = poller.poll_due_channels,
+    enrich: Callable[[], object] | None = None,
     settings: Settings | None = None,
     rng: random.Random | None = None,
     now: datetime | None = None,
 ) -> Feed:
-    """Poll due subscriptions (unless `poll` is None), then build today's feed.
+    """Poll due subscriptions (unless `poll` is None), enrich candidates (if `enrich` is
+    given), then build today's feed.
 
-    A failing poll is logged and the feed is built from the candidates already stored.
+    A failing poll or enrichment is logged and the feed is built from what is stored.
     """
     sessions = sessions or get_session_factory()
     if poll is not None:
@@ -115,6 +118,11 @@ def refresh_feed(
             poll()
         except Exception:
             logger.exception("Polling before the feed build failed; using stored candidates")
+    if enrich is not None:
+        try:
+            enrich()
+        except Exception:
+            logger.exception("Enriching before the feed build failed; using stored features")
     with sessions.begin() as session:
         return build_feed(session, settings=settings, rng=rng, now=now)
 

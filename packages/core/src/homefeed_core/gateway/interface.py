@@ -2,7 +2,14 @@ from typing import Protocol
 
 from homefeed_core.gateway.dash import DashRanges
 from homefeed_core.gateway.media import MediaStream
-from homefeed_core.gateway.models import ByteRange, ChannelUploads, Format, ResolvedUrl, Video
+from homefeed_core.gateway.models import (
+    ByteRange,
+    Captions,
+    ChannelUploads,
+    Format,
+    ResolvedUrl,
+    Video,
+)
 
 DEFAULT_UPLOADS_LIMIT = 30
 
@@ -20,6 +27,13 @@ class Gateway(Protocol):
 
     def get_formats(self, video_id: str) -> list[Format]:
         """Playable streams for a video. URLs expire; see `Format.expires_at`."""
+        ...
+
+    def get_captions(self, video_id: str) -> Captions | None:
+        """One caption track of a video, preferring English; None if it has no captions.
+
+        Raises `UnavailableError` if the video can't be watched.
+        """
         ...
 
     def get_channel_uploads(

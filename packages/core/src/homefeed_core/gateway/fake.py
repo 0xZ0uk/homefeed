@@ -22,6 +22,8 @@ from homefeed_core.gateway.interface import DEFAULT_UPLOADS_LIMIT
 from homefeed_core.gateway.media import MediaStream, check_range
 from homefeed_core.gateway.models import (
     ByteRange,
+    Captions,
+    CaptionSegment,
     Channel,
     ChannelUploads,
     Format,
@@ -39,6 +41,7 @@ class FakeGateway:
     def __init__(self) -> None:
         self.videos: dict[str, Video] = {}
         self.formats: dict[str, list[Format]] = {}
+        self.captions: dict[str, Captions] = {}
         self.channels: dict[str, Channel] = {}
         self.uploads: dict[str, list[UploadSummary]] = {}
         self.urls: dict[str, ResolvedUrl] = {}
@@ -53,6 +56,10 @@ class FakeGateway:
         self.videos[video.id] = video
         if formats is not None:
             self.formats[video.id] = list(formats)
+
+    def add_captions(self, captions: Captions) -> None:
+        """Serve `captions` for its video (add the video too); other videos have none."""
+        self.captions[captions.video_id] = captions
 
     def add_channel(self, channel: Channel, videos: Iterable[Video] = ()) -> None:
         """Add a channel whose uploads are `videos`, newest first (and add the videos)."""
@@ -87,6 +94,12 @@ class FakeGateway:
         if video_id not in self.videos:
             raise UnavailableError(f"Video unavailable: {video_id}")
         return list(self.formats.get(video_id, []))
+
+    def get_captions(self, video_id: str) -> Captions | None:
+        self._call("get_captions", video_id)
+        if video_id not in self.videos:
+            raise UnavailableError(f"Video unavailable: {video_id}")
+        return self.captions.get(video_id)
 
     def get_channel_uploads(
         self, channel_id: str, *, limit: int = DEFAULT_UPLOADS_LIMIT
@@ -169,6 +182,22 @@ def make_format(itag: str = "140", **fields: Any) -> Format:
         "bitrate": 128_000,
     }
     return Format(itag=itag, **(defaults | fields))
+
+
+def make_captions(
+    video_id: str = "dQw4w9WgXcQ",
+    lines: Iterable[str] = ("Hello and welcome.",),
+    *,
+    seconds_per_line: float = 5.0,
+    **fields: Any,
+) -> Captions:
+    """Captions with one segment per line, `seconds_per_line` apart."""
+    segments = tuple(
+        CaptionSegment(i * seconds_per_line, (i + 1) * seconds_per_line, line)
+        for i, line in enumerate(lines)
+    )
+    defaults: dict[str, Any] = {"language": "en", "is_automatic": False}
+    return Captions(video_id=video_id, segments=segments, **(defaults | fields))
 
 
 def _summary(video: Video) -> UploadSummary:

@@ -27,6 +27,8 @@ from homefeed_core.gateway.interface import DEFAULT_UPLOADS_LIMIT, Gateway
 from homefeed_core.gateway.media import MAX_RANGE_BYTES, HttpMediaFetcher, MediaFetcher, MediaStream
 from homefeed_core.gateway.models import (
     ByteRange,
+    Captions,
+    CaptionSegment,
     Channel,
     ChannelUploads,
     Chapter,
@@ -48,6 +50,8 @@ __all__ = [
     "DEFAULT_UPLOADS_LIMIT",
     "MAX_RANGE_BYTES",
     "ByteRange",
+    "CaptionSegment",
+    "Captions",
     "Channel",
     "ChannelUploads",
     "Chapter",

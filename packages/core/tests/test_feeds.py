@@ -13,6 +13,9 @@ from homefeed_core.candidates import SUBSCRIPTION, record
 from homefeed_core.config import Settings
 from homefeed_core.curation import add_keyword_mute
 from homefeed_core.db import open_database
+from homefeed_core.embeddings import StubEmbeddingProvider
+from homefeed_core.enricher import Enricher, enrich_candidates, get_features
+from homefeed_core.gateway.fake import FakeGateway, make_channel, make_video
 from homefeed_core.ratings import set_rating
 from homefeed_core.watch_events import record_watch_event
 
@@ -266,5 +269,54 @@ def test_refresh_feed_survives_a_failing_poll(sessions: sessionmaker[Session]) -
         raise RuntimeError("YouTube is down")
 
     feed = feeds.refresh_feed(sessions=sessions, poll=poll, settings=SETTINGS, now=NOW)
+
+    assert len(feed.items) == 6
+
+
+def test_refresh_feed_enriches_candidates_before_ranking(
+    sessions: sessionmaker[Session],
+) -> None:
+    # RSS doesn't give durations; enrichment finds that one candidate is a Short.
+    gateway = FakeGateway()
+    channel = make_channel(LOVED)
+    gateway.add_channel(
+        channel,
+        [
+            make_video(vid(LOVED, n), channel=channel, duration_seconds=30 if n == 3 else 600)
+            for n in range(4)
+        ],
+    )
+    enricher = Enricher(sessions, gateway, StubEmbeddingProvider(), now=lambda: NOW)
+    calls: list[str] = []
+
+    def enrich() -> None:
+        calls.append("enrich")
+        enrich_candidates(enricher=enricher, sessions=sessions, settings=SETTINGS, now=NOW)
+
+    feed = feeds.refresh_feed(
+        sessions=sessions,
+        poll=lambda: calls.append("poll"),
+        enrich=enrich,
+        settings=SETTINGS,
+        rng=random.Random(0),
+        now=NOW,
+    )
+
+    assert calls == ["poll", "enrich"]
+    loved = [item.video_id for item in feed.items if item.channel_id == LOVED]
+    # The newest upload is the Short, so the next two fill the channel's slots.
+    assert sorted(loved) == [vid(LOVED, 1), vid(LOVED, 2)]
+    with sessions() as session:
+        features = get_features(session, vid(LOVED, 3))
+    assert features is not None and features.duration_seconds == 30
+
+
+def test_refresh_feed_survives_a_failing_enrichment(sessions: sessionmaker[Session]) -> None:
+    def enrich() -> None:
+        raise RuntimeError("model download failed")
+
+    feed = feeds.refresh_feed(
+        sessions=sessions, poll=None, enrich=enrich, settings=SETTINGS, now=NOW
+    )
 
     assert len(feed.items) == 6
