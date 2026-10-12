@@ -7,11 +7,13 @@ from homefeed_core.gateway.models import (
     Captions,
     ChannelUploads,
     Format,
+    RelatedVideo,
     ResolvedUrl,
     Video,
 )
 
 DEFAULT_UPLOADS_LIMIT = 30
+DEFAULT_RELATED_LIMIT = 20
 
 
 class Gateway(Protocol):
@@ -33,6 +35,15 @@ class Gateway(Protocol):
         """One caption track of a video, preferring English; None if it has no captions.
 
         Raises `UnavailableError` if the video can't be watched.
+        """
+        ...
+
+    def get_related(
+        self, video_id: str, *, limit: int = DEFAULT_RELATED_LIMIT
+    ) -> list[RelatedVideo]:
+        """Up to `limit` videos YouTube suggests next to a video (its watch page's
+        related list), in YouTube's order. Playlists, mixes and Shorts shelves are left
+        out. Raises `UnavailableError` if the video can't be watched.
         """
         ...
 

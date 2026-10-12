@@ -127,6 +127,21 @@ class UploadSummary:
 
 
 @dataclass(frozen=True)
+class RelatedVideo:
+    """A video YouTube suggests next to another; fetch `get_video` for full metadata."""
+
+    id: str
+    title: str
+    channel_id: str
+    channel_title: str
+    channel_handle: str | None = None
+    duration_seconds: int | None = None
+    view_count: int | None = None
+    thumbnail_url: str | None = None
+    live_status: LiveStatus | None = None
+
+
+@dataclass(frozen=True)
 class ChannelUploads:
     channel: Channel
     videos: list[UploadSummary]  # newest first

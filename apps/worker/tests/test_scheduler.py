@@ -14,6 +14,7 @@ from homefeed_worker.scheduler import (
     build_daily_feed,
     build_scheduler,
     enrich_candidates,
+    gather_candidates,
     poll_subscriptions,
 )
 
@@ -79,7 +80,7 @@ def test_jobs_run_the_given_functions() -> None:
     assert calls == ["poll", "enrich", "feed"]
 
 
-def test_daily_feed_polls_and_enriches_before_ranking(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_daily_feed_gathers_and_enriches_before_ranking(monkeypatch: pytest.MonkeyPatch) -> None:
     received: dict[str, Any] = {}
 
     def refresh_feed(**kwargs: Any) -> Any:
@@ -90,4 +91,25 @@ def test_daily_feed_polls_and_enriches_before_ranking(monkeypatch: pytest.Monkey
 
     build_daily_feed()
 
-    assert received == {"poll": poll_subscriptions, "enrich": enrich_candidates}
+    assert received == {"poll": gather_candidates, "enrich": enrich_candidates}
+
+
+def test_gathering_runs_the_other_sources_even_if_polling_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+
+    def failing_poll() -> list[str]:
+        calls.append("poll")
+        raise RuntimeError("database locked")
+
+    def generate() -> SimpleNamespace:
+        calls.append("generate")
+        return SimpleNamespace(new={"related": ["aaaaaaaaaaa"]}, failed={"other": "boom"})
+
+    monkeypatch.setattr(scheduler.poller, "poll_due_channels", failing_poll)
+    monkeypatch.setattr(scheduler.candidates, "generate", generate)
+
+    gather_candidates()
+
+    assert calls == ["poll", "generate"]
