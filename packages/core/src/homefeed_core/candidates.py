@@ -17,6 +17,8 @@ from sqlalchemy.orm import Session
 from homefeed_core.gateway.events import format_timestamp
 
 SUBSCRIPTION = "subscription"
+# Related videos of a top-tier rated video; source_detail is that video's id (Milestone 2).
+RELATED = "related"
 
 
 @dataclass(frozen=True)
