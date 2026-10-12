@@ -1,6 +1,7 @@
 import json
 import random
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -158,6 +159,80 @@ def test_watched_and_dismissed_are_left_out(sessions: sessionmaker[Session]) -> 
     assert vid(LOVED, 2) in {item.video_id for item in first.items}
     assert {vid(LOVED, 3), vid(LOVED, 2)}.isdisjoint(shown)
     assert {vid(LOVED, 1), vid(LOVED, 0)} <= shown
+
+
+def test_dismissing_an_item_records_when_and_why(sessions: sessionmaker[Session]) -> None:
+    item = build(sessions).items[2]
+
+    with sessions.begin() as session:
+        dismissed = feeds.dismiss_feed_item(session, item.id, "  Not in the mood  ", now=NOW)
+
+    assert dismissed is not None
+    assert dismissed.dismissed_at == "2026-10-12T06:00:00.000Z"
+    assert dismissed.dismiss_reason == "Not in the mood"
+    assert dismissed == replace(
+        item, dismissed_at=dismissed.dismissed_at, dismiss_reason="Not in the mood"
+    )
+    with sessions() as session:
+        assert feeds.get_feed_item(session, item.id) == dismissed
+
+
+def test_dismissing_without_a_reason(sessions: sessionmaker[Session]) -> None:
+    item = build(sessions).items[0]
+
+    with sessions.begin() as session:
+        dismissed = feeds.dismiss_feed_item(session, item.id, "   ", now=NOW)
+
+    assert dismissed is not None
+    assert dismissed.dismissed_at is not None
+    assert dismissed.dismiss_reason is None
+
+
+def test_dismissing_again_keeps_the_first_time_and_updates_the_reason(
+    sessions: sessionmaker[Session],
+) -> None:
+    item = build(sessions).items[0]
+    with sessions.begin() as session:
+        feeds.dismiss_feed_item(session, item.id, "Clickbait", now=NOW)
+
+    with sessions.begin() as session:
+        later = NOW + timedelta(minutes=5)
+        renamed = feeds.dismiss_feed_item(session, item.id, "Too long", now=later)
+        kept = feeds.dismiss_feed_item(session, item.id, None, now=later)
+
+    assert renamed is not None and kept is not None
+    assert renamed.dismissed_at == kept.dismissed_at == "2026-10-12T06:00:00.000Z"
+    assert renamed.dismiss_reason == kept.dismiss_reason == "Too long"
+
+
+def test_dismissing_a_missing_item_returns_none(sessions: sessionmaker[Session]) -> None:
+    with sessions.begin() as session:
+        assert feeds.dismiss_feed_item(session, 12345) is None
+        assert feeds.get_feed_item(session, 12345) is None
+
+
+def test_dismiss_reason_length_is_limited(sessions: sessionmaker[Session]) -> None:
+    item = build(sessions).items[0]
+
+    with sessions.begin() as session, pytest.raises(ValueError, match="at most"):
+        feeds.dismiss_feed_item(session, item.id, "x" * (feeds.DISMISS_REASON_MAX_LENGTH + 1))
+    with sessions() as session:
+        assert feeds.get_feed_item(session, item.id) == item
+
+
+def test_dismissed_videos_are_left_out_of_later_feeds(sessions: sessionmaker[Session]) -> None:
+    first = build(sessions)
+    dismissed = first.items[2].video_id
+    with sessions.begin() as session:
+        feeds.dismiss_feed_item(session, first.items[2].id, "Not interested")
+
+    second = build(sessions)
+
+    assert dismissed not in {item.video_id for item in second.items}
+    with sessions() as session:
+        # The earlier feed keeps the item on record, marked dismissed.
+        kept = feeds.get_feed_item(session, first.items[2].id)
+        assert kept is not None and kept.dismiss_reason == "Not interested"
 
 
 def test_played_videos_are_left_out(sessions: sessionmaker[Session]) -> None:

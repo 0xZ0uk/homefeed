@@ -546,16 +546,12 @@ def _feed_out(feed: feeds.Feed) -> FeedOut:
         date=feed.date,
         created_at=feed.created_at,
         model_version=feed.model_version,
-        items=[
-            FeedItemOut.model_validate(
-                {
-                    **vars(item),
-                    "breakdown": item.breakdown.to_dict(),
-                }
-            )
-            for item in feed.items
-        ],
+        items=[_feed_item_out(item) for item in feed.items],
     )
+
+
+def _feed_item_out(item: feeds.FeedItem) -> FeedItemOut:
+    return FeedItemOut.model_validate({**vars(item), "breakdown": item.breakdown.to_dict()})
 
 
 FEED_NOT_FOUND: dict[int | str, dict[str, Any]] = {
@@ -593,6 +589,39 @@ def list_feeds(
         FeedSummaryOut.model_validate(vars(summary))
         for summary in feeds.list_feeds(session, limit=limit)
     ]
+
+
+class DismissInput(BaseModel):
+    reason: str | None = Field(
+        default=None,
+        max_length=feeds.DISMISS_REASON_MAX_LENGTH,
+        description='Why the item was dismissed, e.g. "Not interested"; blank means none',
+    )
+
+
+FEED_ITEM_NOT_FOUND: dict[int | str, dict[str, Any]] = {
+    404: {"model": ErrorDetail, "description": "No such feed item"}
+}
+FeedItemId = Annotated[int, Path(ge=1, description="Feed item id")]
+
+
+@app.post("/feed-items/{item_id}/dismiss", tags=["feed"], responses=FEED_ITEM_NOT_FOUND)
+def dismiss_feed_item(
+    item_id: FeedItemId, session: SessionDep, body: DismissInput | None = None
+) -> FeedItemOut:
+    """Dismiss a feed item, with an optional reason.
+
+    The video is left out of every feed built afterwards and counts as a weak negative
+    signal. Dismissing again keeps the first `dismissed_at`; a new reason replaces the
+    old one.
+    """
+    try:
+        item = feeds.dismiss_feed_item(session, item_id, body.reason if body else None)
+    except ValueError as error:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
+    if item is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Feed item not found")
+    return _feed_item_out(item)
 
 
 @app.post("/feed/refresh", tags=["feed"])
