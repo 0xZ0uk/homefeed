@@ -2,10 +2,15 @@ import { Link, createFileRoute } from "@tanstack/react-router";
 
 import { ChannelsTab } from "#/components/ChannelsTab";
 import { LogoutButton } from "#/components/LogoutButton";
+import { MutesTab } from "#/components/MutesTab";
 import { channelsQuery } from "#/server/channels";
+import { keywordMutesQuery } from "#/server/keyword-mutes";
 
-// Topics, mutes, searches and sources tabs arrive in later milestones.
-const TABS = [{ id: "channels", label: "Channels" }] as const;
+// Topics, searches and sources tabs arrive in later milestones.
+const TABS = [
+  { id: "channels", label: "Channels" },
+  { id: "mutes", label: "Mutes" },
+] as const;
 type Tab = (typeof TABS)[number]["id"];
 
 interface CurationSearch {
@@ -19,7 +24,15 @@ export const Route = createFileRoute("/curation")({
       : undefined,
   }),
   head: () => ({ meta: [{ title: "Curation · Homefeed" }] }),
-  loader: ({ context }) => context.queryClient.ensureQueryData(channelsQuery),
+  loaderDeps: ({ search }) => ({ tab: search.tab ?? "channels" }),
+  loader: async ({ context, deps }) => {
+    // Only the open tab's data; the other loads when its tab is opened.
+    if (deps.tab === "mutes") {
+      await context.queryClient.ensureQueryData(keywordMutesQuery);
+    } else {
+      await context.queryClient.ensureQueryData(channelsQuery);
+    }
+  },
   component: Curation,
 });
 
@@ -52,6 +65,7 @@ function Curation() {
       </nav>
       <section className="mt-6">
         {tab === "channels" && <ChannelsTab />}
+        {tab === "mutes" && <MutesTab />}
       </section>
     </main>
   );

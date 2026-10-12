@@ -13,8 +13,11 @@ Unknown metadata passes the hard filters. Subscription candidates come from RSS,
 has no duration or live status, so most candidates have neither until they are enriched;
 filtering them out would empty the feed. Shorts are still caught through `is_short`
 (RSS marks them by their /shorts/ link) and, once known, a duration under 60 seconds.
+
+Keyword mutes are matched against the title and description (see `KeywordMutes`).
 """
 
+import re
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -37,6 +40,7 @@ class FilterReason(StrEnum):
     TOO_SHORT = "too_short"
     TOO_LONG = "too_long"
     MUTED_CHANNEL = "muted_channel"
+    MUTED_KEYWORD = "muted_keyword"
     WATCHED = "watched"
     DISMISSED = "dismissed"
 
@@ -50,6 +54,7 @@ class RankCandidate:
     source: str
     source_detail: str | None = None
     title: str = ""
+    description: str | None = None
     duration_seconds: int | None = None
     live_status: str | None = None
     is_short: bool = False
@@ -77,6 +82,33 @@ class DurationBounds:
 
 
 NO_BOUNDS = DurationBounds()
+
+
+class KeywordMutes:
+    """Muted keywords, matched in a video's title and description ignoring case.
+
+    A keyword matches as a whole word or phrase: "art" mutes "Pixel art" but not "Start
+    here", and spaces in a phrase match any whitespace (titles wrap, descriptions break
+    lines). Built once per ranking, since it compiles the keywords into one pattern.
+    """
+
+    def __init__(self, keywords: Iterable[str] = ()) -> None:
+        alternatives = sorted(
+            {r"\s+".join(map(re.escape, words)) for k in keywords if (words := k.split())}
+        )
+        self._pattern = (
+            re.compile(rf"(?<!\w)(?:{'|'.join(alternatives)})(?!\w)", re.IGNORECASE)
+            if alternatives
+            else None
+        )
+
+    def matches(self, *texts: str | None) -> bool:
+        if self._pattern is None:
+            return False
+        return any(text and self._pattern.search(text) for text in texts)
+
+
+NO_KEYWORD_MUTES = KeywordMutes()
 
 
 @dataclass(frozen=True)
@@ -146,6 +178,7 @@ def filter_reason(
     curation: Curation,
     history: History,
     bounds: DurationBounds = NO_BOUNDS,
+    keyword_mutes: KeywordMutes = NO_KEYWORD_MUTES,
 ) -> FilterReason | None:
     """Why the candidate is dropped before scoring, or `None` if it passes."""
     duration = candidate.duration_seconds
@@ -159,6 +192,8 @@ def filter_reason(
         return FilterReason.TOO_LONG
     if curation.get(candidate.channel_id, ChannelCuration()).muted:
         return FilterReason.MUTED_CHANNEL
+    if keyword_mutes.matches(candidate.title, candidate.description):
+        return FilterReason.MUTED_KEYWORD
     if candidate.video_id in history.watched:
         return FilterReason.WATCHED
     if candidate.video_id in history.dismissed:
@@ -172,6 +207,7 @@ def rank(
     curation: Curation,
     history: History,
     bounds: DurationBounds = NO_BOUNDS,
+    keyword_mutes: KeywordMutes = NO_KEYWORD_MUTES,
     model: Model | None = None,
 ) -> list[ScoredCandidate]:
     """Filter and score `candidates`, best first (ties keep the input order)."""
@@ -179,7 +215,13 @@ def rank(
     channel_scores: dict[str, float] = {}
     scored: list[ScoredCandidate] = []
     for candidate in candidates:
-        if filter_reason(candidate, curation=curation, history=history, bounds=bounds):
+        if filter_reason(
+            candidate,
+            curation=curation,
+            history=history,
+            bounds=bounds,
+            keyword_mutes=keyword_mutes,
+        ):
             continue
         channel_id = candidate.channel_id
         prior = curation.get(channel_id, ChannelCuration()).prior

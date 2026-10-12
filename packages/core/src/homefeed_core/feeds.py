@@ -28,6 +28,7 @@ from typing import Any
 from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session, sessionmaker
 
+from homefeed_core import curation as curation_prefs
 from homefeed_core import poller, watch_events
 from homefeed_core.candidates import SUBSCRIPTION, list_candidates
 from homefeed_core.composer import ComposeSettings, FeedSlot, compose
@@ -37,6 +38,7 @@ from homefeed_core.ranker import (
     ChannelCuration,
     DurationBounds,
     History,
+    KeywordMutes,
     RankCandidate,
     ScoreBreakdown,
     rank,
@@ -141,6 +143,7 @@ def build_feed(
         bounds=DurationBounds(
             settings.feed_min_duration_seconds, settings.feed_max_duration_seconds
         ),
+        keyword_mutes=KeywordMutes(curation_prefs.muted_keywords(session)),
     )
     slots = compose(
         scored, curation, ComposeSettings(size=settings.feed_size), rng or random.Random()
@@ -249,8 +252,8 @@ def load_rank_candidates(session: Session, *, since: datetime | None = None) -> 
         for row in session.execute(
             text(
                 """
-                SELECT id, channel_id, title, duration_seconds, live_status, is_short,
-                       published_at
+                SELECT id, channel_id, title, description, duration_seconds, live_status,
+                       is_short, published_at
                 FROM videos WHERE id IN :ids
                 """
             ).bindparams(bindparam("ids", expanding=True)),
@@ -259,7 +262,7 @@ def load_rank_candidates(session: Session, *, since: datetime | None = None) -> 
     }
     result: list[RankCandidate] = []
     for candidate in pool:
-        _, channel_id, title, duration, live_status, is_short, published_at = videos[
+        _, channel_id, title, description, duration, live_status, is_short, published_at = videos[
             candidate.video_id
         ]
         result.append(
@@ -269,6 +272,7 @@ def load_rank_candidates(session: Session, *, since: datetime | None = None) -> 
                 source=candidate.source,
                 source_detail=candidate.source_detail,
                 title=title,
+                description=description,
                 duration_seconds=duration,
                 live_status=live_status,
                 is_short=bool(is_short),

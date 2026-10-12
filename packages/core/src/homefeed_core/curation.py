@@ -1,8 +1,12 @@
-"""Hand curation: channel subscriptions and per-channel preferences (prior, pin, mute).
+"""Hand curation: channel subscriptions and per-channel preferences (prior, pin, mute),
+and keyword mutes.
 
 A channel is subscribed while it has a row in `channel_prefs`. Subscribing resolves a
 pasted URL through the Gateway and upserts the channel into `channels`; unsubscribing
 removes the preferences but keeps the channel (its videos and ratings still refer to it).
+
+A keyword mute drops every video whose title or description contains the keyword (see
+`ranker.KeywordMutes` for the matching). Keywords are unique ignoring case.
 """
 
 from collections.abc import Sequence
@@ -23,8 +27,16 @@ DEFAULT_PRIOR: Prior = "neutral"
 PRIOR_VALUES: dict[Prior, float] = {"love": 0.8, "like": 0.4, "neutral": 0.0, "skeptical": -0.4}
 
 
+# Longest keyword mute, in characters.
+KEYWORD_MAX_LENGTH = 100
+
+
 class NotAChannelUrlError(ValueError):
     """The URL is a valid YouTube link, but to a video or playlist rather than a channel."""
+
+
+class DuplicateKeywordMuteError(ValueError):
+    """Another keyword mute already has this keyword (ignoring case)."""
 
 
 @dataclass(frozen=True)
@@ -125,6 +137,88 @@ def unsubscribe(session: Session, channel_id: str) -> bool:
     deleted = session.execute(
         text("DELETE FROM channel_prefs WHERE channel_id = :id RETURNING channel_id"),
         {"id": channel_id},
+    ).first()
+    return deleted is not None
+
+
+@dataclass(frozen=True)
+class KeywordMute:
+    id: int
+    keyword: str
+    created_at: str  # ISO 8601 UTC
+
+
+def normalize_keyword(keyword: str) -> str:
+    """Trim and collapse inner whitespace. Raises `ValueError` if nothing is left or the
+    result is longer than `KEYWORD_MAX_LENGTH`."""
+    normalized = " ".join(keyword.split())
+    if not normalized:
+        raise ValueError("Keyword is empty")
+    if len(normalized) > KEYWORD_MAX_LENGTH:
+        raise ValueError(f"Keyword is longer than {KEYWORD_MAX_LENGTH} characters")
+    return normalized
+
+
+def list_keyword_mutes(session: Session) -> list[KeywordMute]:
+    """All keyword mutes, alphabetically."""
+    rows = session.execute(
+        text("SELECT id, keyword, created_at FROM keyword_mutes ORDER BY keyword, id")
+    )
+    return [KeywordMute(*row) for row in rows]
+
+
+def muted_keywords(session: Session) -> list[str]:
+    """Just the keywords, for the ranker."""
+    return [mute.keyword for mute in list_keyword_mutes(session)]
+
+
+def add_keyword_mute(session: Session, keyword: str) -> tuple[KeywordMute, bool]:
+    """Mute `keyword` (normalized with `normalize_keyword`).
+
+    Returns the mute and whether it is new; muting a keyword again (in any case) returns
+    the existing one unchanged.
+    """
+    keyword = normalize_keyword(keyword)
+    row = session.execute(
+        text(
+            "INSERT INTO keyword_mutes (keyword) VALUES (:keyword) "
+            "ON CONFLICT (keyword) DO NOTHING RETURNING id, keyword, created_at"
+        ),
+        {"keyword": keyword},
+    ).one_or_none()
+    if row is not None:
+        return KeywordMute(*row), True
+    existing = session.execute(
+        text("SELECT id, keyword, created_at FROM keyword_mutes WHERE keyword = :keyword"),
+        {"keyword": keyword},
+    ).one()
+    return KeywordMute(*existing), False
+
+
+def update_keyword_mute(session: Session, mute_id: int, keyword: str) -> KeywordMute | None:
+    """Change a mute's keyword. Returns `None` if there is no such mute; raises
+    `DuplicateKeywordMuteError` if another mute has the keyword."""
+    keyword = normalize_keyword(keyword)
+    taken = session.execute(
+        text("SELECT 1 FROM keyword_mutes WHERE keyword = :keyword AND id != :id"),
+        {"id": mute_id, "keyword": keyword},
+    ).first()
+    if taken is not None:
+        raise DuplicateKeywordMuteError(f"{keyword!r} is already muted")
+    row = session.execute(
+        text(
+            "UPDATE keyword_mutes SET keyword = :keyword WHERE id = :id "
+            "RETURNING id, keyword, created_at"
+        ),
+        {"id": mute_id, "keyword": keyword},
+    ).one_or_none()
+    return None if row is None else KeywordMute(*row)
+
+
+def delete_keyword_mute(session: Session, mute_id: int) -> bool:
+    """Unmute. Returns whether the mute existed."""
+    deleted = session.execute(
+        text("DELETE FROM keyword_mutes WHERE id = :id RETURNING id"), {"id": mute_id}
     ).first()
     return deleted is not None
 
