@@ -49,6 +49,17 @@ class Video:
 
 
 @dataclass(frozen=True)
+class ByteRange:
+    """An inclusive byte range, as used by DASH `indexRange` and `Initialization@range`."""
+
+    start: int
+    end: int
+
+    def __str__(self) -> str:
+        return f"{self.start}-{self.end}"
+
+
+@dataclass(frozen=True)
 class Format:
     """One stream of a video. `itag` is YouTube's format id (e.g. "140", "251-drc")."""
 
@@ -71,6 +82,10 @@ class Format:
     note: str | None = None  # e.g. "720p", "medium"
     expires_at: datetime | None = None  # when `url` stops working
     http_headers: Mapping[str, str] = field(default_factory=dict[str, str])
+    # Adaptive (DASH) streams only: the header bytes (ftyp+moov / EBML+Tracks) and the
+    # segment index (mp4 `sidx` / webm `Cues`). Needed for a SegmentBase DASH manifest.
+    init_range: ByteRange | None = None
+    index_range: ByteRange | None = None
 
 
 @dataclass(frozen=True)

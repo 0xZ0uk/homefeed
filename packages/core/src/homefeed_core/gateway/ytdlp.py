@@ -3,12 +3,13 @@
 import logging
 import random
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
 import yt_dlp
+from yt_dlp.extractor.youtube import YoutubeIE
 from yt_dlp.utils import DownloadError, ExtractorError
 
 from homefeed_core.gateway.errors import (
@@ -22,8 +23,10 @@ from homefeed_core.gateway.interface import DEFAULT_UPLOADS_LIMIT
 from homefeed_core.gateway.models import ChannelUploads, Format, ResolvedChannel, ResolvedUrl, Video
 from homefeed_core.gateway.normalize import (
     Info,
+    add_dash_ranges,
     channel_from_info,
     channel_uploads_from_info,
+    dash_ranges,
     formats_from_info,
     video_from_info,
 )
@@ -75,6 +78,7 @@ def extract_info(request: ExtractRequest) -> dict[str, Any]:
             options["playlistend"] = request.limit
     try:
         with yt_dlp.YoutubeDL(options) as ydl:  # pyright: ignore[reportArgumentType]
+            ydl.add_info_extractor(_DashRangesYoutubeIE())  # pyright: ignore[reportArgumentType]
             info = ydl.extract_info(request.url, download=False)
             return dict(ydl.sanitize_info(info) or {})
     except (DownloadError, ExtractorError) as error:
@@ -238,6 +242,36 @@ class YtDlpGateway:
 def _check_video_id(video_id: str) -> None:
     if not VIDEO_ID.match(video_id):
         raise UnavailableError(f"Not a video id: {video_id!r}")
+
+
+class _DashRangesYoutubeIE(YoutubeIE):
+    """yt-dlp's YouTube extractor, keeping the DASH init/index byte ranges.
+
+    InnerTube returns `initRange`/`indexRange` for every adaptive stream but yt-dlp does
+    not put them in its format dicts. This wraps the (private) method that turns player
+    responses into formats and copies the ranges onto each format as `init_range` and
+    `index_range`. If a yt-dlp update changes that method, formats simply come back
+    without ranges, which the playback service must tolerate (see docs/spikes/0013).
+    """
+
+    @classmethod
+    def ie_key(cls) -> str:
+        return YoutubeIE.ie_key()  # replace the stock extractor, keep its name
+
+    def _extract_formats_and_subtitles(  # pyright: ignore[reportIncompatibleMethodOverride]
+        self, video_id: str, player_responses: list[Any], *args: Any, **kwargs: Any
+    ) -> Iterator[Any]:
+        try:
+            ranges = dash_ranges(player_responses)
+        except Exception:  # never let the range bookkeeping break extraction
+            logger.warning("Could not read DASH ranges for %s", video_id, exc_info=True)
+            ranges = {}
+        for item in super()._extract_formats_and_subtitles(  # pyright: ignore[reportUnknownMemberType]
+            video_id, player_responses, *args, **kwargs
+        ):
+            if ranges and isinstance(item, dict) and "format_id" in item:
+                add_dash_ranges(item, ranges)  # pyright: ignore[reportUnknownArgumentType]
+            yield item
 
 
 class _YtDlpLogger:
