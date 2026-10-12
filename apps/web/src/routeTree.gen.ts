@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as CurationRouteImport } from './routes/curation'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as LogoutRouteImport } from './routes/logout'
+import { Route as WatchEventsRouteImport } from './routes/watch-events'
 import { Route as FeedDateRouteImport } from './routes/feed.$date'
 import { Route as WatchVideoIdRouteImport } from './routes/watch.$videoId'
 import { Route as VideosVideoIdManifestDotmpdRouteImport } from './routes/videos.$videoId.manifest[.]mpd'
@@ -36,6 +37,11 @@ const LoginRoute = LoginRouteImport.update({
 const LogoutRoute = LogoutRouteImport.update({
   id: '/logout',
   path: '/logout',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const WatchEventsRoute = WatchEventsRouteImport.update({
+  id: '/watch-events',
+  path: '/watch-events',
   getParentRoute: () => rootRouteImport,
 } as any)
 const FeedDateRoute = FeedDateRouteImport.update({
@@ -65,6 +71,7 @@ export interface FileRoutesByFullPath {
   '/curation': typeof CurationRoute
   '/login': typeof LoginRoute
   '/logout': typeof LogoutRoute
+  '/watch-events': typeof WatchEventsRoute
   '/feed/$date': typeof FeedDateRoute
   '/watch/$videoId': typeof WatchVideoIdRoute
   '/videos/$videoId/manifest.mpd': typeof VideosVideoIdManifestDotmpdRoute
@@ -75,6 +82,7 @@ export interface FileRoutesByTo {
   '/curation': typeof CurationRoute
   '/login': typeof LoginRoute
   '/logout': typeof LogoutRoute
+  '/watch-events': typeof WatchEventsRoute
   '/feed/$date': typeof FeedDateRoute
   '/watch/$videoId': typeof WatchVideoIdRoute
   '/videos/$videoId/manifest.mpd': typeof VideosVideoIdManifestDotmpdRoute
@@ -86,6 +94,7 @@ export interface FileRoutesById {
   '/curation': typeof CurationRoute
   '/login': typeof LoginRoute
   '/logout': typeof LogoutRoute
+  '/watch-events': typeof WatchEventsRoute
   '/feed/$date': typeof FeedDateRoute
   '/watch/$videoId': typeof WatchVideoIdRoute
   '/videos/$videoId/manifest.mpd': typeof VideosVideoIdManifestDotmpdRoute
@@ -98,6 +107,7 @@ export interface FileRouteTypes {
     | '/curation'
     | '/login'
     | '/logout'
+    | '/watch-events'
     | '/feed/$date'
     | '/watch/$videoId'
     | '/videos/$videoId/manifest.mpd'
@@ -108,6 +118,7 @@ export interface FileRouteTypes {
     | '/curation'
     | '/login'
     | '/logout'
+    | '/watch-events'
     | '/feed/$date'
     | '/watch/$videoId'
     | '/videos/$videoId/manifest.mpd'
@@ -118,6 +129,7 @@ export interface FileRouteTypes {
     | '/curation'
     | '/login'
     | '/logout'
+    | '/watch-events'
     | '/feed/$date'
     | '/watch/$videoId'
     | '/videos/$videoId/manifest.mpd'
@@ -129,6 +141,7 @@ export interface RootRouteChildren {
   CurationRoute: typeof CurationRoute
   LoginRoute: typeof LoginRoute
   LogoutRoute: typeof LogoutRoute
+  WatchEventsRoute: typeof WatchEventsRoute
   FeedDateRoute: typeof FeedDateRoute
   WatchVideoIdRoute: typeof WatchVideoIdRoute
   VideosVideoIdManifestDotmpdRoute: typeof VideosVideoIdManifestDotmpdRoute
@@ -163,6 +176,13 @@ declare module '@tanstack/react-router' {
       path: '/logout'
       fullPath: '/logout'
       preLoaderRoute: typeof LogoutRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/watch-events': {
+      id: '/watch-events'
+      path: '/watch-events'
+      fullPath: '/watch-events'
+      preLoaderRoute: typeof WatchEventsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/feed/$date': {
@@ -201,6 +221,7 @@ const rootRouteChildren: RootRouteChildren = {
   CurationRoute: CurationRoute,
   LoginRoute: LoginRoute,
   LogoutRoute: LogoutRoute,
+  WatchEventsRoute: WatchEventsRoute,
   FeedDateRoute: FeedDateRoute,
   WatchVideoIdRoute: WatchVideoIdRoute,
   VideosVideoIdManifestDotmpdRoute: VideosVideoIdManifestDotmpdRoute,

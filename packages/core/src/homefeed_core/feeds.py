@@ -10,8 +10,8 @@ A date can have several feeds (each refresh adds one, so dismissals and what was
 stay on record); the feed for a date is the latest one built for it. Dates are local
 calendar dates, like `FEED_REFRESH_TIME`.
 
-History sources, until their tables exist:
-- watched: rated videos (a rating is given after watching); watch events join in #15.
+History sources:
+- watched: videos played on the watch page (a `play` watch event) or rated.
 - dismissed: feed items with `dismissed_at` set, in any earlier feed.
 Subscription candidates from channels no longer subscribed are left out.
 """
@@ -28,7 +28,7 @@ from typing import Any
 from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session, sessionmaker
 
-from homefeed_core import poller
+from homefeed_core import poller, watch_events
 from homefeed_core.candidates import SUBSCRIPTION, list_candidates
 from homefeed_core.composer import ComposeSettings, FeedSlot, compose
 from homefeed_core.config import Settings, get_settings
@@ -199,8 +199,12 @@ def load_curation(session: Session) -> dict[str, ChannelCuration]:
 
 
 def watched_video_ids(session: Session) -> set[str]:
-    """Videos the user has watched. Until watch events exist (#15): rated videos."""
-    return set(session.execute(text("SELECT video_id FROM ratings")).scalars())
+    """Videos the user has watched: played (a `play` watch event) or rated.
+
+    A rating counts on its own because videos can be rated without being played here
+    (e.g. watched elsewhere)."""
+    rated = set(session.execute(text("SELECT video_id FROM ratings")).scalars())
+    return rated | watch_events.played_video_ids(session)
 
 
 def dismissed_video_ids(session: Session) -> set[str]:
