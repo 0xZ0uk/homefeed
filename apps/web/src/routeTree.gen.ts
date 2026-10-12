@@ -15,6 +15,8 @@ import { Route as LoginRouteImport } from './routes/login'
 import { Route as LogoutRouteImport } from './routes/logout'
 import { Route as FeedDateRouteImport } from './routes/feed.$date'
 import { Route as WatchVideoIdRouteImport } from './routes/watch.$videoId'
+import { Route as VideosVideoIdManifestDotmpdRouteImport } from './routes/videos.$videoId.manifest[.]mpd'
+import { Route as VideosVideoIdMediaItagRouteImport } from './routes/videos.$videoId.media.$itag'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -46,6 +48,17 @@ const WatchVideoIdRoute = WatchVideoIdRouteImport.update({
   path: '/watch/$videoId',
   getParentRoute: () => rootRouteImport,
 } as any)
+const VideosVideoIdManifestDotmpdRoute =
+  VideosVideoIdManifestDotmpdRouteImport.update({
+    id: '/videos/$videoId/manifest.mpd',
+    path: '/videos/$videoId/manifest.mpd',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const VideosVideoIdMediaItagRoute = VideosVideoIdMediaItagRouteImport.update({
+  id: '/videos/$videoId/media/$itag',
+  path: '/videos/$videoId/media/$itag',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -54,6 +67,8 @@ export interface FileRoutesByFullPath {
   '/logout': typeof LogoutRoute
   '/feed/$date': typeof FeedDateRoute
   '/watch/$videoId': typeof WatchVideoIdRoute
+  '/videos/$videoId/manifest.mpd': typeof VideosVideoIdManifestDotmpdRoute
+  '/videos/$videoId/media/$itag': typeof VideosVideoIdMediaItagRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -62,6 +77,8 @@ export interface FileRoutesByTo {
   '/logout': typeof LogoutRoute
   '/feed/$date': typeof FeedDateRoute
   '/watch/$videoId': typeof WatchVideoIdRoute
+  '/videos/$videoId/manifest.mpd': typeof VideosVideoIdManifestDotmpdRoute
+  '/videos/$videoId/media/$itag': typeof VideosVideoIdMediaItagRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -71,14 +88,30 @@ export interface FileRoutesById {
   '/logout': typeof LogoutRoute
   '/feed/$date': typeof FeedDateRoute
   '/watch/$videoId': typeof WatchVideoIdRoute
+  '/videos/$videoId/manifest.mpd': typeof VideosVideoIdManifestDotmpdRoute
+  '/videos/$videoId/media/$itag': typeof VideosVideoIdMediaItagRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
-    '/' | '/curation' | '/login' | '/logout' | '/feed/$date' | '/watch/$videoId'
+    | '/'
+    | '/curation'
+    | '/login'
+    | '/logout'
+    | '/feed/$date'
+    | '/watch/$videoId'
+    | '/videos/$videoId/manifest.mpd'
+    | '/videos/$videoId/media/$itag'
   fileRoutesByTo: FileRoutesByTo
   to:
-    '/' | '/curation' | '/login' | '/logout' | '/feed/$date' | '/watch/$videoId'
+    | '/'
+    | '/curation'
+    | '/login'
+    | '/logout'
+    | '/feed/$date'
+    | '/watch/$videoId'
+    | '/videos/$videoId/manifest.mpd'
+    | '/videos/$videoId/media/$itag'
   id:
     | '__root__'
     | '/'
@@ -87,6 +120,8 @@ export interface FileRouteTypes {
     | '/logout'
     | '/feed/$date'
     | '/watch/$videoId'
+    | '/videos/$videoId/manifest.mpd'
+    | '/videos/$videoId/media/$itag'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -96,6 +131,8 @@ export interface RootRouteChildren {
   LogoutRoute: typeof LogoutRoute
   FeedDateRoute: typeof FeedDateRoute
   WatchVideoIdRoute: typeof WatchVideoIdRoute
+  VideosVideoIdManifestDotmpdRoute: typeof VideosVideoIdManifestDotmpdRoute
+  VideosVideoIdMediaItagRoute: typeof VideosVideoIdMediaItagRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -142,6 +179,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WatchVideoIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/videos/$videoId/manifest.mpd': {
+      id: '/videos/$videoId/manifest.mpd'
+      path: '/videos/$videoId/manifest.mpd'
+      fullPath: '/videos/$videoId/manifest.mpd'
+      preLoaderRoute: typeof VideosVideoIdManifestDotmpdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/videos/$videoId/media/$itag': {
+      id: '/videos/$videoId/media/$itag'
+      path: '/videos/$videoId/media/$itag'
+      fullPath: '/videos/$videoId/media/$itag'
+      preLoaderRoute: typeof VideosVideoIdMediaItagRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -152,6 +203,8 @@ const rootRouteChildren: RootRouteChildren = {
   LogoutRoute: LogoutRoute,
   FeedDateRoute: FeedDateRoute,
   WatchVideoIdRoute: WatchVideoIdRoute,
+  VideosVideoIdManifestDotmpdRoute: VideosVideoIdManifestDotmpdRoute,
+  VideosVideoIdMediaItagRoute: VideosVideoIdMediaItagRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

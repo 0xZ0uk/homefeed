@@ -7,15 +7,21 @@ gateway.fail("get_video", "bbbbbbbbbbb", UnavailableError("removed"))
 
 gateway.resolve_url("https://www.youtube.com/@wood")  # -> ResolvedChannel(channel)
 gateway.calls  # [("resolve_url", "https://www.youtube.com/@wood")]
+
+Stream bytes are served per URL: `gateway.add_media(fmt.url, data)`. Failures of
+`open_media`/`probe_dash_ranges` are keyed by URL too.
 """
 
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any
 
-from homefeed_core.gateway.errors import GatewayError, UnavailableError
+from homefeed_core.gateway.dash import DashRanges, probe_dash_ranges
+from homefeed_core.gateway.errors import GatewayError, RangeNotSatisfiableError, UnavailableError
 from homefeed_core.gateway.interface import DEFAULT_UPLOADS_LIMIT
+from homefeed_core.gateway.media import MediaStream, check_range
 from homefeed_core.gateway.models import (
+    ByteRange,
     Channel,
     ChannelUploads,
     Format,
@@ -37,6 +43,8 @@ class FakeGateway:
         self.uploads: dict[str, list[UploadSummary]] = {}
         self.urls: dict[str, ResolvedUrl] = {}
         self.failures: dict[tuple[str, str], GatewayError] = {}
+        self.media: dict[str, bytes] = {}
+        self.media_reads: list[tuple[str, ByteRange]] = []  # (url, range) per read
         self.calls: list[tuple[str, str]] = []
 
     # Setup
@@ -57,6 +65,10 @@ class FakeGateway:
     def add_url(self, url: str, resolved: ResolvedUrl) -> None:
         """Make `resolve_url(url)` return `resolved`, overriding the default resolution."""
         self.urls[url] = resolved
+
+    def add_media(self, url: str, data: bytes) -> None:
+        """Serve `data` as the stream at `url` (a `Format.url`)."""
+        self.media[url] = data
 
     def fail(self, operation: str, target: str, error: GatewayError) -> None:
         """Make `operation` (e.g. "get_video") raise `error` for `target` (id or URL)."""
@@ -97,6 +109,28 @@ class FakeGateway:
             ):
                 return ResolvedChannel(channel)
         raise UnavailableError(f"This channel does not exist: {url}")
+
+    def open_media(self, fmt: Format, byte_range: ByteRange) -> MediaStream:
+        self._call("open_media", fmt.url)
+        return self._read(fmt.url, byte_range)
+
+    def probe_dash_ranges(self, fmt: Format) -> DashRanges | None:
+        self._call("probe_dash_ranges", fmt.url)
+        return probe_dash_ranges(lambda byte_range: self._read(fmt.url, byte_range).read())
+
+    def _read(self, url: str, byte_range: ByteRange) -> MediaStream:
+        check_range(byte_range)
+        if url not in self.media:
+            raise UnavailableError(f"No stream at {url}")
+        data = self.media[url]
+        if byte_range.start >= len(data):
+            raise RangeNotSatisfiableError(f"{byte_range} is past the end ({len(data)} bytes)")
+        self.media_reads.append((url, byte_range))
+        served = ByteRange(byte_range.start, min(byte_range.end, len(data) - 1))
+        body = data[served.start : served.end + 1]
+        # Split the body like a network read would.
+        blocks = (body[i : i + 4096] for i in range(0, len(body), 4096))
+        return MediaStream(served, len(data), blocks)
 
     def _call(self, operation: str, target: str) -> None:
         self.calls.append((operation, target))

@@ -4,12 +4,13 @@ from contextlib import asynccontextmanager
 from functools import lru_cache
 from typing import Annotated, Any, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Path, Query, Response, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Path, Query, Response, status
+from fastapi.responses import StreamingResponse
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from homefeed_core import curation, feeds, poller, ratings
+from homefeed_core import curation, feeds, playback, poller, ratings, videos
 from homefeed_core.db import get_session_factory
 from homefeed_core.gateway import (
     Gateway,
@@ -18,6 +19,7 @@ from homefeed_core.gateway import (
     UnsupportedUrlError,
     create_gateway,
 )
+from homefeed_core.gateway.events import format_timestamp
 from homefeed_core.grades import Grade
 
 
@@ -50,6 +52,15 @@ def get_gateway() -> Gateway:
     return create_gateway()
 
 
+@lru_cache
+def get_playback() -> playback.Playback:
+    """The process-wide playback service (its caches hold stream URLs and metadata).
+
+    Tests override this dependency with one over a `FakeGateway`.
+    """
+    return playback.Playback(get_gateway())
+
+
 def get_feed_poll() -> Callable[[], object] | None:
     """What `POST /feed/refresh` runs to poll subscriptions before building the feed.
 
@@ -60,8 +71,16 @@ def get_feed_poll() -> Callable[[], object] | None:
 
 SessionDep = Annotated[Session, Depends(get_session)]
 GatewayDep = Annotated[Gateway, Depends(get_gateway)]
+PlaybackDep = Annotated[playback.Playback, Depends(get_playback)]
 FeedPollDep = Annotated[Callable[[], object] | None, Depends(get_feed_poll)]
 VideoId = Annotated[str, Path(pattern=r"^[A-Za-z0-9_-]{11}$", description="YouTube video id")]
+FormatId = Annotated[
+    str,
+    Path(
+        pattern=r"^[A-Za-z0-9_-]{1,40}$",
+        description='Stream (format) id from the manifest, e.g. "137", "140-drc" or "251-1"',
+    ),
+]
 ChannelId = Annotated[
     str, Path(pattern=r"^UC[A-Za-z0-9_-]{22}$", description="YouTube channel id (UC...)")
 ]
@@ -308,3 +327,142 @@ def refresh_feed(poll: FeedPollDep) -> FeedOut:
     A failed poll doesn't fail the refresh; the feed is built from stored candidates.
     """
     return _feed_out(feeds.refresh_feed(poll=poll))
+
+
+class ChapterOut(BaseModel):
+    title: str
+    start_seconds: float
+    end_seconds: float
+
+
+class VideoOut(BaseModel):
+    id: str
+    title: str
+    description: str | None
+    channel_id: str
+    channel_title: str
+    channel_handle: str | None
+    duration_seconds: int | None
+    published_at: str | None = Field(description="Upload time, ISO 8601 UTC")
+    thumbnail_url: str | None
+    live_status: str | None
+    chapters: list[ChapterOut]
+    is_stale: bool = Field(
+        description="True when YouTube couldn't be reached and this is the stored copy"
+    )
+
+
+VIDEO_ERRORS: dict[int | str, dict[str, Any]] = {
+    404: {"model": ErrorDetail, "description": "The video doesn't exist or can't be watched"},
+    502: {"model": ErrorDetail, "description": "YouTube could not be reached"},
+}
+
+
+def _gateway_http_error(error: GatewayError) -> HTTPException:
+    if isinstance(error, UnavailableError):
+        return HTTPException(status.HTTP_404_NOT_FOUND, str(error))
+    return HTTPException(status.HTTP_502_BAD_GATEWAY, str(error))
+
+
+@app.get("/videos/{video_id}", tags=["videos"], responses=VIDEO_ERRORS)
+def get_video(video_id: VideoId, session: SessionDep, player: PlaybackDep) -> VideoOut:
+    """A video's metadata (title, channel, description, ...), stored in `videos`.
+
+    When YouTube can't be reached, the stored copy is returned with `is_stale`.
+    """
+    try:
+        video = player.video(video_id)
+    except UnavailableError as error:
+        raise _gateway_http_error(error) from error
+    except GatewayError as error:
+        stored = videos.get_stored_video(session, video_id)
+        if stored is None:
+            raise _gateway_http_error(error) from error
+        return VideoOut.model_validate({**vars(stored), "chapters": [], "is_stale": True})
+    videos.store_video(session, video)
+    return VideoOut(
+        id=video.id,
+        title=video.title,
+        description=video.description,
+        channel_id=video.channel_id,
+        channel_title=video.channel_title,
+        channel_handle=video.channel_handle,
+        duration_seconds=video.duration_seconds,
+        published_at=(
+            format_timestamp(video.published_at) if video.published_at is not None else None
+        ),
+        thumbnail_url=video.thumbnail_url,
+        live_status=video.live_status,
+        chapters=[ChapterOut.model_validate(vars(chapter)) for chapter in video.chapters],
+        is_stale=False,
+    )
+
+
+@app.get(
+    "/videos/{video_id}/manifest.mpd",
+    tags=["videos"],
+    response_class=Response,
+    responses={
+        200: {"content": {playback.MPD_CONTENT_TYPE: {}}, "description": "A DASH MPD"},
+        **VIDEO_ERRORS,
+        422: {"model": ErrorDetail, "description": "The video has no playable streams"},
+    },
+)
+def get_manifest(video_id: VideoId, player: PlaybackDep) -> Response:
+    """A DASH manifest of the video's streams. Its media URLs are relative
+    (`media/{itag}`), so they resolve against wherever the manifest was fetched from."""
+    try:
+        mpd = player.manifest(video_id)
+    except GatewayError as error:
+        raise _gateway_http_error(error) from error
+    except playback.NoPlayableStreamsError as error:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
+    return Response(
+        mpd, media_type=playback.MPD_CONTENT_TYPE, headers={"Cache-Control": "private, no-cache"}
+    )
+
+
+@app.get(
+    "/videos/{video_id}/media/{itag}",
+    tags=["videos"],
+    response_class=StreamingResponse,
+    responses={
+        200: {"content": {"video/mp4": {}, "audio/mp4": {}, "video/webm": {}, "audio/webm": {}}},
+        206: {"description": "The requested byte range"},
+        404: {"model": ErrorDetail, "description": "No such video or stream"},
+        409: {"model": ErrorDetail, "description": "The stream changed; reload the manifest"},
+        416: {"description": "The range is outside the stream"},
+        502: {"model": ErrorDetail, "description": "YouTube could not be reached"},
+    },
+)
+def get_media(
+    video_id: VideoId,
+    itag: FormatId,
+    player: PlaybackDep,
+    range_header: Annotated[str | None, Header(alias="Range")] = None,
+) -> Response:
+    """Proxy one stream's bytes, honouring a single `Range: bytes=...` (206).
+
+    Stream URLs are resolved (and re-resolved when they expire) through the Gateway.
+    """
+    try:
+        media = player.proxy_range(video_id, itag, range_header)
+    except playback.RangeNotSatisfiable as error:
+        headers = {"Content-Range": f"bytes */{error.total}"} if error.total else {}
+        return Response(status_code=status.HTTP_416_RANGE_NOT_SATISFIABLE, headers=headers)
+    except playback.StreamNotFoundError as error:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
+    except playback.StreamChangedError as error:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
+    except GatewayError as error:
+        raise _gateway_http_error(error) from error
+    headers = {
+        "Accept-Ranges": "bytes",
+        "Content-Length": str(media.content_length),
+        "Cache-Control": "private, max-age=86400",
+    }
+    if media.content_range is not None:
+        headers["Content-Range"] = media.content_range
+    return StreamingResponse(
+        media.body, status_code=media.status, media_type=media.content_type, headers=headers
+    )

@@ -59,6 +59,9 @@ importers:
       react-dom:
         specifier: ^19.2.0
         version: 19.3.0(react@19.3.0)
+      shaka-player:
+        specifier: ^5.2.13
+        version: 5.2.13
       tailwindcss:
         specifier: ^4.1.18
         version: 4.3.3
@@ -2259,6 +2262,10 @@ packages:
   seroval@1.6.9:
     resolution: {integrity: sha512-UeEzHwAK+yl0YLbsvROV1t5yMYEwZZ0CfKYxDvUgS2fO9Vxdf8djqVIB+OuVpuawRNPqw68LE1Du/GMsW2ZPqA==}
     engines: {node: '>=10'}
+
+  shaka-player@5.2.13:
+    resolution: {integrity: sha512-0XMkFT1ANs4M5YeHpZyUcUIE0NKS9IKL4B12DdG6lXf7zdLpWMP9KaVoPa+FGE/XLRjCYpg02Tr8ZoMSNtQH6g==}
+    engines: {node: '>=18'}
 
   shebang-command@2.0.0:
     resolution: {integrity: sha512-kHxr2zZpYtdmrN1qDjrrX/Z1rR1kG8Dx+gkpK1G4eXmvXswmcE1hTWBWYUzlraYw1/yZp6YuDY77YtvbN0dmDA==}
@@ -4505,6 +4512,8 @@ snapshots:
       seroval: 1.6.9
 
   seroval@1.6.9: {}
+
+  shaka-player@5.2.13: {}
 
   shebang-command@2.0.0:
     dependencies:

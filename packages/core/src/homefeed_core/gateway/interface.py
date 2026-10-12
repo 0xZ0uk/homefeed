@@ -1,6 +1,8 @@
 from typing import Protocol
 
-from homefeed_core.gateway.models import ChannelUploads, Format, ResolvedUrl, Video
+from homefeed_core.gateway.dash import DashRanges
+from homefeed_core.gateway.media import MediaStream
+from homefeed_core.gateway.models import ByteRange, ChannelUploads, Format, ResolvedUrl, Video
 
 DEFAULT_UPLOADS_LIMIT = 30
 
@@ -31,5 +33,23 @@ class Gateway(Protocol):
 
         Channel URLs in any form (`/@handle`, `/c/name`, `/user/name`, `/channel/UC...`)
         resolve to the canonical channel. Raises `UnsupportedUrlError` for anything else.
+        """
+        ...
+
+    def open_media(self, fmt: Format, byte_range: ByteRange) -> MediaStream:
+        """Start a ranged read of one stream (from `get_formats`), at most 10 MB.
+
+        Raises `MediaUrlExpiredError` when the URL was refused (expired or revoked: get
+        fresh formats and retry), `RangeNotSatisfiableError` past the end of the file,
+        and `ValueError` for an empty or too large range. Errors are raised before any
+        body is read; close the returned stream when done.
+        """
+        ...
+
+    def probe_dash_ranges(self, fmt: Format) -> DashRanges | None:
+        """Find an adaptive stream's (init, index) byte ranges by reading its first KB.
+
+        For formats that came without `init_range`/`index_range`. Returns None when the
+        file's layout isn't one we can read; raises like `open_media` otherwise.
         """
         ...
