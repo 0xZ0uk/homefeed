@@ -54,18 +54,22 @@ def recorded_versions(path: Path) -> list[int]:
     return [row[0] for row in rows]
 
 
+def bundled_versions() -> list[int]:
+    return [m.version for m in load_migrations()]
+
+
 def test_open_database_creates_file_and_initial_tables(
     db_path: Path, sessions: sessionmaker[Session]
 ) -> None:
     assert db_path.exists()
     assert {"channels", "videos", "settings", "schema_migrations"} <= table_names(db_path)
-    assert recorded_versions(db_path) == [1]
+    assert recorded_versions(db_path) == bundled_versions()
 
 
 def test_migrate_is_idempotent(db_path: Path, sessions: sessionmaker[Session]) -> None:
     assert migrate(db_path) == []
     dispose(open_database(db_path))
-    assert recorded_versions(db_path) == [1]
+    assert recorded_versions(db_path) == bundled_versions()
 
 
 def test_session_uses_wal_foreign_keys_and_sqlite_vec(sessions: sessionmaker[Session]) -> None:
@@ -136,8 +140,13 @@ def test_settings_value_must_be_json(sessions: sessionmaker[Session]) -> None:
         session.execute(text("INSERT INTO settings (key, value) VALUES ('k', 'not json')"))
 
 
+# Versions reserved by migrations landing on parallel branches. TEMPORARY: remove each
+# entry once its migration file is merged (0002 is reserved by another M1 branch).
+RESERVED_VERSIONS = {2}
+
+
 def test_bundled_migrations_are_numbered_from_one() -> None:
-    versions = [m.version for m in load_migrations()]
+    versions = sorted({m.version for m in load_migrations()} | RESERVED_VERSIONS)
     assert versions == list(range(1, len(versions) + 1))
 
 
@@ -161,6 +170,19 @@ def test_later_migration_applies_on_top_of_existing_database(tmp_path: Path) -> 
 
     assert [m.version for m in applied] == [2]
     assert recorded_versions(db_path) == [1, 2]
+
+
+def test_version_gaps_are_allowed(tmp_path: Path) -> None:
+    db_path = tmp_path / "db.sqlite"
+    first = Migration(1, "add_a", "CREATE TABLE a (x);")
+    third = Migration(3, "add_c", "CREATE TABLE c (x);")
+    migrate(db_path, [first, third])
+
+    # A lower-numbered migration merged later still applies.
+    applied = migrate(db_path, [first, Migration(2, "add_b", "CREATE TABLE b (x);"), third])
+
+    assert [m.version for m in applied] == [2]
+    assert recorded_versions(db_path) == [1, 2, 3]
 
 
 def test_failed_migration_is_rolled_back(tmp_path: Path) -> None:
