@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as CurationRouteImport } from './routes/curation'
+import { Route as InsightsRouteImport } from './routes/insights'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as LogoutRouteImport } from './routes/logout'
 import { Route as WatchEventsRouteImport } from './routes/watch-events'
@@ -27,6 +28,11 @@ const IndexRoute = IndexRouteImport.update({
 const CurationRoute = CurationRouteImport.update({
   id: '/curation',
   path: '/curation',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const InsightsRoute = InsightsRouteImport.update({
+  id: '/insights',
+  path: '/insights',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LoginRoute = LoginRouteImport.update({
@@ -69,6 +75,7 @@ const VideosVideoIdMediaItagRoute = VideosVideoIdMediaItagRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/curation': typeof CurationRoute
+  '/insights': typeof InsightsRoute
   '/login': typeof LoginRoute
   '/logout': typeof LogoutRoute
   '/watch-events': typeof WatchEventsRoute
@@ -80,6 +87,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/curation': typeof CurationRoute
+  '/insights': typeof InsightsRoute
   '/login': typeof LoginRoute
   '/logout': typeof LogoutRoute
   '/watch-events': typeof WatchEventsRoute
@@ -92,6 +100,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/curation': typeof CurationRoute
+  '/insights': typeof InsightsRoute
   '/login': typeof LoginRoute
   '/logout': typeof LogoutRoute
   '/watch-events': typeof WatchEventsRoute
@@ -105,6 +114,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/curation'
+    | '/insights'
     | '/login'
     | '/logout'
     | '/watch-events'
@@ -116,6 +126,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/curation'
+    | '/insights'
     | '/login'
     | '/logout'
     | '/watch-events'
@@ -127,6 +138,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/curation'
+    | '/insights'
     | '/login'
     | '/logout'
     | '/watch-events'
@@ -139,6 +151,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   CurationRoute: typeof CurationRoute
+  InsightsRoute: typeof InsightsRoute
   LoginRoute: typeof LoginRoute
   LogoutRoute: typeof LogoutRoute
   WatchEventsRoute: typeof WatchEventsRoute
@@ -162,6 +175,13 @@ declare module '@tanstack/react-router' {
       path: '/curation'
       fullPath: '/curation'
       preLoaderRoute: typeof CurationRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/insights': {
+      id: '/insights'
+      path: '/insights'
+      fullPath: '/insights'
+      preLoaderRoute: typeof InsightsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/login': {
@@ -219,6 +239,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   CurationRoute: CurationRoute,
+  InsightsRoute: InsightsRoute,
   LoginRoute: LoginRoute,
   LogoutRoute: LogoutRoute,
   WatchEventsRoute: WatchEventsRoute,

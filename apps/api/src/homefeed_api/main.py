@@ -10,7 +10,16 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from homefeed_core import curation, feeds, playback, poller, ratings, videos, watch_events
+from homefeed_core import (
+    curation,
+    feeds,
+    insights,
+    playback,
+    poller,
+    ratings,
+    videos,
+    watch_events,
+)
 from homefeed_core.db import get_session_factory
 from homefeed_core.embeddings import EmbeddingProvider, get_embedding_provider
 from homefeed_core.gateway import (
@@ -21,7 +30,7 @@ from homefeed_core.gateway import (
     create_gateway,
 )
 from homefeed_core.gateway.events import format_timestamp
-from homefeed_core.grades import Grade
+from homefeed_core.grades import GOOD_THRESHOLD, Grade
 
 
 def operation_id(route: APIRoute) -> str:
@@ -631,6 +640,71 @@ def refresh_feed(poll: FeedPollDep) -> FeedOut:
     A failed poll doesn't fail the refresh; the feed is built from stored candidates.
     """
     return _feed_out(feeds.refresh_feed(poll=poll))
+
+
+class TierCountOut(BaseModel):
+    tier: Literal["S", "A", "B", "C", "D", "F"]
+    count: int
+
+
+class ScoreShareOut(BaseModel):
+    """Where shown items' scores came from: shares of the summed absolute size of each
+    kind of score term. They sum to 1."""
+
+    model: float = Field(description="`alpha * model`, the trained model's blended prediction")
+    curation: float = Field(description="`channel` and `topics`: your channel priors and topics")
+    similarity: float = Field(
+        description="Closeness to top- and bottom-tier rated videos (rules-based, learned "
+        "from ratings rather than set by you)"
+    )
+
+
+class WeekInsightsOut(BaseModel):
+    week_start: dt.date = Field(description="Monday of the week (local date)")
+    rated_count: int = Field(description="Videos first rated this week")
+    good_count: int = Field(description="Of those, how many are rated B-- or higher")
+    good_tier_rate: float | None = Field(
+        description="good_count / rated_count; null when nothing was rated"
+    )
+    tier_counts: list[TierCountOut] = Field(
+        description="Ratings of the week per tier, best (S) first"
+    )
+    shown_count: int = Field(
+        description="Distinct videos in the week's feeds (the latest feed of each date)"
+    )
+    shown_rated_count: int = Field(description="Of those, how many have been rated")
+    rating_rate: float | None = Field(
+        description="shown_rated_count / shown_count; null when no feed was built"
+    )
+    feed_count: int = Field(description="Dates in the week with a feed")
+    model_feed_count: int = Field(description="Of those, feeds the trained model contributed to")
+    score_share: ScoreShareOut | None = Field(
+        description="Model vs curation share of the shown items' scores; null when "
+        "nothing was shown"
+    )
+
+
+class WeeklyInsightsOut(BaseModel):
+    good_threshold: Grade = Field(description="The lowest grade counted as good")
+    weeks: list[WeekInsightsOut] = Field(description="Oldest first, ending with this week")
+
+
+@app.get("/insights/weekly", tags=["insights"])
+def get_weekly_insights(
+    session: SessionDep,
+    weeks: Annotated[
+        int, Query(ge=1, le=insights.MAX_WEEKS, description="How many weeks, up to this one")
+    ] = insights.DEFAULT_WEEKS,
+) -> WeeklyInsightsOut:
+    """Whether the feed is working, week by week: the good-tier rate (the success
+    metric), tier distribution, rating rate and model vs curation share."""
+    return WeeklyInsightsOut(
+        good_threshold=GOOD_THRESHOLD,
+        weeks=[
+            WeekInsightsOut.model_validate(week, from_attributes=True)
+            for week in insights.weekly_insights(session, weeks=weeks)
+        ],
+    )
 
 
 class ChapterOut(BaseModel):
