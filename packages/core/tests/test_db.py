@@ -45,6 +45,10 @@ def table_names(path: Path) -> set[str]:
     return {row[0] for row in rows}
 
 
+def bundled_versions() -> list[int]:
+    return [m.version for m in load_migrations()]
+
+
 def recorded_versions(path: Path) -> list[int]:
     conn = connect(path)
     try:
@@ -59,13 +63,13 @@ def test_open_database_creates_file_and_initial_tables(
 ) -> None:
     assert db_path.exists()
     assert {"channels", "videos", "settings", "schema_migrations"} <= table_names(db_path)
-    assert recorded_versions(db_path) == [1]
+    assert recorded_versions(db_path) == bundled_versions()
 
 
 def test_migrate_is_idempotent(db_path: Path, sessions: sessionmaker[Session]) -> None:
     assert migrate(db_path) == []
     dispose(open_database(db_path))
-    assert recorded_versions(db_path) == [1]
+    assert recorded_versions(db_path) == bundled_versions()
 
 
 def test_session_uses_wal_foreign_keys_and_sqlite_vec(sessions: sessionmaker[Session]) -> None:
