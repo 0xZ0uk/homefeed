@@ -1,8 +1,12 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Literal
 
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
 from pydantic import BaseModel
+
+from homefeed_core.db import get_session_factory
 
 
 def operation_id(route: APIRoute) -> str:
@@ -10,7 +14,13 @@ def operation_id(route: APIRoute) -> str:
     return route.name
 
 
-app = FastAPI(title="Homefeed API", generate_unique_id_function=operation_id)
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    get_session_factory()  # create and migrate the database before serving
+    yield
+
+
+app = FastAPI(title="Homefeed API", generate_unique_id_function=operation_id, lifespan=lifespan)
 
 
 class Health(BaseModel):

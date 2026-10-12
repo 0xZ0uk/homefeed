@@ -5,6 +5,7 @@ from types import FrameType
 from apscheduler.schedulers.blocking import BlockingScheduler
 
 from homefeed_core.config import get_settings
+from homefeed_core.db import get_session_factory
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +18,7 @@ def build_scheduler() -> BlockingScheduler:
 def run() -> None:
     logging.basicConfig(level=logging.INFO)
     settings = get_settings()
+    get_session_factory()  # create and migrate the database before scheduling jobs
     scheduler = build_scheduler()
 
     def stop(signum: int, _frame: FrameType | None) -> None:
