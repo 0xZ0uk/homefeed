@@ -35,15 +35,19 @@ from homefeed_core.candidates import SUBSCRIPTION, list_candidates
 from homefeed_core.composer import ComposeSettings, FeedSlot, compose
 from homefeed_core.config import Settings, get_settings
 from homefeed_core.db import get_session_factory
+from homefeed_core.embeddings import get_embeddings
+from homefeed_core.grades import is_bottom_tier, is_top_tier
 from homefeed_core.ranker import (
     ChannelCuration,
     DurationBounds,
     History,
     KeywordMutes,
     RankCandidate,
+    RatedTiers,
     ScoreBreakdown,
     rank,
 )
+from homefeed_core.ratings import list_ratings
 
 logger = logging.getLogger(__name__)
 
@@ -152,6 +156,8 @@ def build_feed(
             settings.feed_min_duration_seconds, settings.feed_max_duration_seconds
         ),
         keyword_mutes=KeywordMutes(curation_prefs.muted_keywords(session)),
+        embeddings=get_embeddings(session, (c.video_id for c in pool)),
+        rated_tiers=load_rated_tiers(session),
     )
     slots = compose(
         scored, curation, ComposeSettings(size=settings.feed_size), rng or random.Random()
@@ -247,6 +253,24 @@ def load_history(session: Session) -> History:
         dismissed=frozenset(dismissed_video_ids(session)),
         channel_ratings=dict(channel_ratings),
         n_ratings=n_ratings,
+    )
+
+
+def load_rated_tiers(session: Session) -> RatedTiers:
+    """Embeddings of the top-tier and bottom-tier rated videos (those enriched)."""
+    ratings = list_ratings(session)
+    embeddings = get_embeddings(session, (rating.video_id for rating in ratings))
+    return RatedTiers(
+        top={
+            r.video_id: embeddings[r.video_id]
+            for r in ratings
+            if is_top_tier(r.grade) and r.video_id in embeddings
+        },
+        bottom={
+            r.video_id: embeddings[r.video_id]
+            for r in ratings
+            if is_bottom_tier(r.grade) and r.video_id in embeddings
+        },
     )
 
 
@@ -363,15 +387,9 @@ def _get_feed_by_id(session: Session, feed_id: int) -> Feed | None:
 
 
 def _item(row: Sequence[Any]) -> FeedItem:
-    breakdown = json.loads(row[16])
     return FeedItem(
         *row[:16],
-        breakdown=ScoreBreakdown(
-            model=breakdown["model"],
-            alpha=breakdown["alpha"],
-            channel=breakdown["channel"],
-            topics=breakdown["topics"],
-        ),
+        breakdown=ScoreBreakdown.from_dict(json.loads(row[16])),
         explanation=row[17],
         is_pinned=bool(row[18]),
         is_exploration=bool(row[19]),

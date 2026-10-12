@@ -13,9 +13,10 @@ from homefeed_core.candidates import SUBSCRIPTION, record
 from homefeed_core.config import Settings
 from homefeed_core.curation import add_keyword_mute
 from homefeed_core.db import open_database
-from homefeed_core.embeddings import StubEmbeddingProvider
+from homefeed_core.embeddings import EMBEDDING_DIMENSIONS, StubEmbeddingProvider, store_embedding
 from homefeed_core.enricher import Enricher, enrich_candidates, get_features
 from homefeed_core.gateway.fake import FakeGateway, make_channel, make_video
+from homefeed_core.ranker import SIMILARITY_WEIGHT
 from homefeed_core.ratings import set_rating
 from homefeed_core.watch_events import record_watch_event
 
@@ -122,7 +123,15 @@ def test_build_feed_ranks_composes_and_stores(sessions: sessionmaker[Session]) -
 
     with sessions() as session:
         stored = session.execute(text("SELECT breakdown FROM feed_items LIMIT 1")).scalar_one()
-        assert set(json.loads(stored)) == {"model", "alpha", "channel", "topics", "final"}
+        assert set(json.loads(stored)) == {
+            "model",
+            "alpha",
+            "channel",
+            "similarity",
+            "topics",
+            "final",
+            "similarity_features",
+        }
         assert feeds.get_feed(session, TODAY) == feed
 
 
@@ -320,3 +329,52 @@ def test_refresh_feed_survives_a_failing_enrichment(sessions: sessionmaker[Sessi
     )
 
     assert len(feed.items) == 6
+
+
+LOVED_TOO = "UC" + "t" * 22
+
+
+def unit(i: int) -> list[float]:
+    return [1.0 if j == i else 0.0 for j in range(EMBEDDING_DIMENSIONS)]
+
+
+def test_similarity_to_rated_tiers_shapes_ranking(sessions: sessionmaker[Session]) -> None:
+    loved, hated = vid(PLAIN, 40), vid(PLAIN, 41)
+    with sessions.begin() as session:
+        session.execute(text("DELETE FROM candidates"))
+        add_videos(session, PLAIN, range(40, 42), seen=NOW - timedelta(days=60))  # old
+        set_rating(session, loved, "S")
+        set_rating(session, hated, "F+")
+        store_embedding(session, loved, unit(0))
+        store_embedding(session, hated, unit(1))
+        add_videos(session, LOVED, range(42, 44))
+        store_embedding(session, vid(LOVED, 42), unit(0))  # like the loved one
+        store_embedding(session, vid(LOVED, 43), unit(1))  # like the hated one
+        session.execute(
+            text("INSERT INTO channels (id, title) VALUES (:id, 'Also loved')"), {"id": LOVED_TOO}
+        )
+        session.execute(
+            text("INSERT INTO channel_prefs (channel_id, prior) VALUES (:id, 'love')"),
+            {"id": LOVED_TOO},
+        )
+        add_videos(session, LOVED_TOO, range(44, 45))  # not enriched
+
+    feed = build(sessions)
+
+    assert [item.video_id for item in feed.items] == [
+        vid(LOVED, 42),
+        vid(LOVED_TOO, 44),
+        vid(LOVED, 43),
+    ]
+    first, unenriched, last = (item.breakdown for item in feed.items)
+    assert first.similarity == pytest.approx(SIMILARITY_WEIGHT)
+    assert last.similarity == pytest.approx(-SIMILARITY_WEIGHT)
+    assert unenriched.similarity == 0.0 and unenriched.similarity_features is None
+    assert first.similarity_features is not None
+    assert first.similarity_features.top_tier is not None
+    assert first.similarity_features.top_tier.nearest_video_id == loved
+    assert first.similarity_features.top_tier.max == pytest.approx(1.0)
+    assert first.similarity_features.bottom_tier is not None
+    assert first.similarity_features.bottom_tier.max == pytest.approx(0.0)
+    for item in feed.items:
+        assert item.score == pytest.approx(item.breakdown.final)

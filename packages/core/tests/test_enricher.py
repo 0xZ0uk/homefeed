@@ -20,8 +20,10 @@ from homefeed_core.enricher import (
     enrich_candidates,
     get_features,
 )
-from homefeed_core.gateway import ExtractionError, UnavailableError
+from homefeed_core.gateway import ExtractionError, UnavailableError, Video
 from homefeed_core.gateway.fake import FakeGateway, make_captions, make_channel, make_video
+from homefeed_core.grades import Grade
+from homefeed_core.ratings import set_rating
 from homefeed_core.videos import get_stored_video
 
 NOW = datetime(2026, 10, 12, 6, 0, tzinfo=UTC)
@@ -312,3 +314,31 @@ def test_enrich_candidates_enriches_the_feed_window(
         assert get_features(session, stale.id) is None
         features = get_features(session, recent.id)
     assert features is not None and features.title == recent.title  # RSS title replaced
+
+
+def test_enrich_candidates_also_enriches_top_and_bottom_tier_rated_videos(
+    enricher: Enricher, gateway: FakeGateway, sessions: sessionmaker[Session]
+) -> None:
+    # Rated videos that never were candidates (e.g. opened from a pasted URL).
+    loved, hated, middling = (
+        make_video(video_id, channel=CHANNEL)
+        for video_id in ("ddddddddddd", "eeeeeeeeeee", "fffffffffff")
+    )
+    with sessions.begin() as session:
+        session.execute(
+            text("INSERT INTO channels (id, title) VALUES (:id, 'Woodworking')"), {"id": CHANNEL.id}
+        )
+        rated: list[tuple[Video, Grade]] = [(loved, "A--"), (hated, "D++"), (middling, "C")]
+        for video, grade in rated:
+            gateway.add_video(video)
+            session.execute(
+                text("INSERT INTO videos (id, channel_id, title) VALUES (:id, :channel, 'T')"),
+                {"id": video.id, "channel": CHANNEL.id},
+            )
+            set_rating(session, video.id, grade)
+
+    report = enrich_candidates(enricher=enricher, sessions=sessions, now=NOW)
+
+    assert report.enriched == [loved.id, hated.id]
+    with sessions() as session:
+        assert get_features(session, middling.id) is None

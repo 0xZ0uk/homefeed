@@ -320,14 +320,35 @@ def delete_keyword_mute(mute_id: KeywordMuteId, session: SessionDep) -> Response
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+class TierSimilarityOut(BaseModel):
+    max: float = Field(description="Cosine similarity to the most similar video of the set")
+    mean: float = Field(description="Mean cosine similarity to the videos of the set")
+    nearest_video_id: str = Field(description="The video `max` is the similarity to")
+
+
+class SimilarityFeaturesOut(BaseModel):
+    """Similarity to the videos rated top tier (A-- and up) and bottom tier (D++ and
+    down); a side is null when no video of that set has an embedding yet."""
+
+    top_tier: TierSimilarityOut | None
+    bottom_tier: TierSimilarityOut | None
+
+
 class ScoreBreakdownOut(BaseModel):
-    """How an item's score was made: `alpha * model + channel + sum(topics) = final`."""
+    """How an item's score was made:
+    `alpha * model + channel + similarity + sum(topics) = final`."""
 
     model: float
     alpha: float
     channel: float
+    similarity: float = Field(
+        description="Closeness to top-tier rated videos minus closeness to bottom-tier ones"
+    )
     topics: dict[str, float]
     final: float
+    similarity_features: SimilarityFeaturesOut | None = Field(
+        description="What `similarity` was computed from; null for unenriched videos"
+    )
 
 
 class FeedItemOut(BaseModel):
@@ -382,13 +403,7 @@ def _feed_out(feed: feeds.Feed) -> FeedOut:
             FeedItemOut.model_validate(
                 {
                     **vars(item),
-                    "breakdown": ScoreBreakdownOut(
-                        model=item.breakdown.model,
-                        alpha=item.breakdown.alpha,
-                        channel=item.breakdown.channel,
-                        topics=dict(item.breakdown.topics),
-                        final=item.breakdown.final,
-                    ),
+                    "breakdown": item.breakdown.to_dict(),
                 }
             )
             for item in feed.items
