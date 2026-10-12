@@ -36,6 +36,7 @@ from homefeed_core.gateway.models import (
     Video,
 )
 from homefeed_core.gateway.resilience import RateLimiter, RetryPolicy
+from homefeed_core.gateway.rss import FeedFetcher, HttpFeedFetcher, channel_feed_url
 from homefeed_core.gateway.ytdlp import YtDlpGateway
 
 __all__ = [
@@ -46,10 +47,12 @@ __all__ = [
     "EventRecorder",
     "ExtractionError",
     "ExtractorEvent",
+    "FeedFetcher",
     "Format",
     "FormatKind",
     "Gateway",
     "GatewayError",
+    "HttpFeedFetcher",
     "LiveStatus",
     "MemoryEventRecorder",
     "RateLimitedError",
@@ -65,6 +68,8 @@ __all__ = [
     "UploadSummary",
     "Video",
     "YtDlpGateway",
+    "channel_feed_url",
+    "create_feed_fetcher",
     "create_gateway",
 ]
 
@@ -72,3 +77,8 @@ __all__ = [
 def create_gateway(sessions: sessionmaker[Session] | None = None) -> Gateway:
     """The production Gateway, recording outcomes into `extractor_events`."""
     return YtDlpGateway(recorder=SqlEventRecorder(sessions or get_session_factory()))
+
+
+def create_feed_fetcher(sessions: sessionmaker[Session] | None = None) -> FeedFetcher:
+    """The production channel RSS fetcher, recording outcomes into `extractor_events`."""
+    return HttpFeedFetcher(recorder=SqlEventRecorder(sessions or get_session_factory()))
