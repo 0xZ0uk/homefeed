@@ -4,6 +4,8 @@ from typing import Any
 
 import pytest
 
+from homefeed_core.curation import TopicVector
+from homefeed_core.embeddings import EMBEDDING_DIMENSIONS, normalize
 from homefeed_core.grades import grade_value
 from homefeed_core.ranker import (
     CHANNEL_PRIOR_WEIGHT,
@@ -25,6 +27,8 @@ from homefeed_core.ranker import (
     rank,
     similarity_features,
     similarity_score,
+    topic_boost,
+    topic_boosts,
 )
 
 CHANNEL = "UC" + "a" * 22
@@ -364,3 +368,63 @@ def test_model_gets_similarity_features() -> None:
     )
 
     assert seen == {"a": similarity_features(axis(0), TIERS), "b": None}
+
+
+def with_similarity(similarity: float) -> tuple[float, ...]:
+    """A unit vector whose cosine similarity to `unit(0)` is `similarity`, orthogonal to
+    every other `unit(i)` but the last."""
+    return normalize(
+        [similarity] + [0.0] * (EMBEDDING_DIMENSIONS - 2) + [math.sqrt(1 - similarity**2)]
+    )
+
+
+def unit(index: int) -> tuple[float, ...]:
+    return tuple(1.0 if i == index else 0.0 for i in range(EMBEDDING_DIMENSIONS))
+
+
+@pytest.mark.parametrize(
+    ("weight", "similarity", "boost"),
+    [
+        (1.0, 1.0, 1.0),
+        (1.0, 0.65, 0.5),
+        (0.5, 0.65, 0.25),
+        (-1.0, 0.65, -0.5),
+        (1.0, 0.3, 0.0),
+        (1.0, 0.1, 0.0),
+        (-1.0, -0.9, 0.0),
+    ],
+)
+def test_topic_boost(weight: float, similarity: float, boost: float) -> None:
+    assert topic_boost(weight, similarity) == pytest.approx(boost)
+
+
+def test_topic_boosts_by_name_leave_out_non_matching_topics() -> None:
+    topics = [
+        TopicVector("woodworking", 0.8, unit(0)),
+        TopicVector("drama", -1.0, with_similarity(0.65)),
+        TopicVector("cooking", 1.0, unit(1)),  # orthogonal: no boost
+        TopicVector("off", 0.0, unit(0)),  # zero weight: no boost
+    ]
+
+    boosts = topic_boosts(unit(0), topics)
+
+    assert boosts == {"woodworking": pytest.approx(0.8), "drama": pytest.approx(-0.5)}
+    assert topic_boosts(None, topics) == {}
+
+
+def test_rank_adds_topic_boosts_to_the_breakdown() -> None:
+    topics = [TopicVector("woodworking", 1.0, unit(0)), TopicVector("drama", -0.6, unit(1))]
+    videos = [candidate("plain"), candidate("wood"), candidate("drama"), candidate("unknown")]
+    embeddings = {"plain": unit(2), "wood": with_similarity(0.65), "drama": unit(1)}
+
+    scored = rank(videos, curation={}, history=NO_HISTORY, topics=topics, embeddings=embeddings)
+
+    assert [item.candidate.video_id for item in scored] == ["wood", "plain", "unknown", "drama"]
+    by_id = {item.candidate.video_id: item for item in scored}
+    assert by_id["wood"].breakdown.topics == {"woodworking": pytest.approx(0.5)}
+    assert by_id["drama"].breakdown.topics == {"drama": pytest.approx(-0.6)}
+    assert by_id["plain"].breakdown.topics == {}
+    assert by_id["unknown"].breakdown.topics == {}  # not enriched
+    for item in scored:
+        b = item.breakdown
+        assert math.isclose(item.score, b.channel + sum(b.topics.values()))

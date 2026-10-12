@@ -3,12 +3,15 @@ import { Link, createFileRoute } from "@tanstack/react-router";
 import { ChannelsTab } from "#/components/ChannelsTab";
 import { LogoutButton } from "#/components/LogoutButton";
 import { MutesTab } from "#/components/MutesTab";
+import { TopicsTab } from "#/components/TopicsTab";
 import { channelsQuery } from "#/server/channels";
 import { keywordMutesQuery } from "#/server/keyword-mutes";
+import { topicsQuery } from "#/server/topics";
 
-// Topics, searches and sources tabs arrive in later milestones.
+// Searches and sources tabs arrive in later milestones.
 const TABS = [
   { id: "channels", label: "Channels" },
+  { id: "topics", label: "Topics" },
   { id: "mutes", label: "Mutes" },
 ] as const;
 type Tab = (typeof TABS)[number]["id"];
@@ -29,6 +32,8 @@ export const Route = createFileRoute("/curation")({
     // Only the open tab's data; the other loads when its tab is opened.
     if (deps.tab === "mutes") {
       await context.queryClient.ensureQueryData(keywordMutesQuery);
+    } else if (deps.tab === "topics") {
+      await context.queryClient.ensureQueryData(topicsQuery);
     } else {
       await context.queryClient.ensureQueryData(channelsQuery);
     }
@@ -65,6 +70,7 @@ function Curation() {
       </nav>
       <section className="mt-6">
         {tab === "channels" && <ChannelsTab />}
+        {tab === "topics" && <TopicsTab />}
         {tab === "mutes" && <MutesTab />}
       </section>
     </main>

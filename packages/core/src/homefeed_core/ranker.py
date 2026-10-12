@@ -18,6 +18,11 @@ like a topic boost (only the part above `SIMILARITY_FLOOR`, since unrelated text
 have some similarity). Candidates without an embedding get no similarity features and a
 `similarity` term of 0.
 
+Topic boosts: each topic adds `weight * max(0, cos_sim(video, topic) - 0.3) / 0.7` (see
+`topic_boost`), with the topic's effective (decayed) weight. `breakdown.topics` maps a
+topic's name to its boost, holding only the topics with a nonzero boost; videos without
+an embedding (not enriched yet) get no topic boosts.
+
 Unknown metadata passes the hard filters. Subscription candidates come from RSS, which
 has no duration or live status, so most candidates have neither until they are enriched;
 filtering them out would empty the feed. Shorts are still caught through `is_short`
@@ -33,8 +38,8 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
-from homefeed_core.curation import DEFAULT_PRIOR, PRIOR_VALUES, Prior
-from homefeed_core.embeddings import Embedding, normalize
+from homefeed_core.curation import DEFAULT_PRIOR, PRIOR_VALUES, Prior, TopicVector
+from homefeed_core.embeddings import Embedding, cosine_similarity, normalize
 
 # Weight of the prior in the channel score, in "ratings' worth" (PLAN.md section 7).
 CHANNEL_PRIOR_WEIGHT = 5
@@ -42,6 +47,8 @@ CHANNEL_PRIOR_WEIGHT = 5
 SHORT_MAX_SECONDS = 60
 # Number of explicit ratings at which a model's score gets half the weight.
 ALPHA_HALF_RATINGS = 50
+# Topic similarity below this gives no boost; the boost grows linearly from here to 1.
+TOPIC_SIMILARITY_FLOOR = 0.3
 # live_status values that are not (yet) a regular video.
 LIVE_STATUSES = frozenset({"is_live", "is_upcoming"})
 # Cosine similarity below which a rated video counts as unrelated (as for topic boosts).
@@ -316,6 +323,23 @@ def _tier_similarity(unit: Embedding, tier: Mapping[str, Embedding]) -> TierSimi
     )
 
 
+def topic_boost(weight: float, similarity: float) -> float:
+    """`weight * max(0, similarity - 0.3) / 0.7`: 0 up to the floor, `weight` at 1."""
+    return weight * max(0.0, similarity - TOPIC_SIMILARITY_FLOOR) / (1 - TOPIC_SIMILARITY_FLOOR)
+
+
+def topic_boosts(embedding: Embedding | None, topics: Iterable[TopicVector]) -> dict[str, float]:
+    """Each topic's boost for a video with `embedding`, by topic name; zeros left out."""
+    if embedding is None:
+        return {}
+    boosts: dict[str, float] = {}
+    for topic in topics:
+        boost = topic_boost(topic.weight, cosine_similarity(embedding, topic.embedding))
+        if boost != 0:
+            boosts[topic.name] = boost
+    return boosts
+
+
 def filter_reason(
     candidate: RankCandidate,
     *,
@@ -355,11 +379,12 @@ def rank(
     embeddings: Mapping[str, Embedding] | None = None,
     rated_tiers: RatedTiers = NO_RATED_TIERS,
     model: Model | None = None,
+    topics: Sequence[TopicVector] = (),
 ) -> list[ScoredCandidate]:
     """Filter and score `candidates`, best first (ties keep the input order).
 
-    `embeddings` holds candidate embeddings by video id; candidates without one get no
-    similarity features."""
+    `embeddings` holds candidate embeddings by video id, for similarity features and
+    topic boosts; candidates without one get neither."""
     embeddings = embeddings or {}
     blend = alpha(history.n_ratings, has_model=model is not None)
     top_tier, bottom_tier = _normalized(rated_tiers.top), _normalized(rated_tiers.bottom)
@@ -389,6 +414,7 @@ def rank(
             channel=channel_scores[channel_id],
             similarity=similarity_score(features),
             similarity_features=features,
+            topics=topic_boosts(embedding, topics) if topics else {},
         )
         scored.append(ScoredCandidate(candidate, breakdown, prior, len(ratings)))
     scored.sort(key=lambda item: item.score, reverse=True)

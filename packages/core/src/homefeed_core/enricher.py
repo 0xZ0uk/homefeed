@@ -16,7 +16,9 @@ after the same delay.
 
 The worker calls `enrich_candidates` before ranking. It also enriches the videos rated
 top or bottom tier, which the ranker's similarity features compare candidates with:
-a video can be rated without ever being a candidate (e.g. opened from a pasted URL).
+a video can be rated without ever being a candidate (e.g. opened from a pasted URL). And
+it re-embeds topic descriptions embedded by another model (after an `EMBEDDING_MODEL`
+change), so topic boosts compare vectors from the same model.
 """
 
 import json
@@ -30,14 +32,15 @@ from typing import Literal, cast
 from sqlalchemy import text
 from sqlalchemy.orm import Session, sessionmaker
 
+from homefeed_core import curation
 from homefeed_core.candidates import list_candidates
 from homefeed_core.config import Settings, get_settings
 from homefeed_core.db import get_session_factory
 from homefeed_core.embeddings import (
     Embedding,
     EmbeddingProvider,
-    SentenceTransformerProvider,
     get_embedding,
+    get_embedding_provider,
     store_embedding,
 )
 from homefeed_core.gateway import Gateway, GatewayError, Video, create_gateway
@@ -123,6 +126,14 @@ class Enricher:
                 continue
             report.enriched.append(video_id)
         return report
+
+    def refresh_topic_embeddings(self) -> list[int]:
+        """Re-embed topics embedded by another model. Returns their ids."""
+        with self._sessions.begin() as session:
+            refreshed = curation.refresh_topic_embeddings(session, self._embedder)
+        if refreshed:
+            logger.info("Re-embedded %d topics with %s", len(refreshed), self._embedder.model)
+        return refreshed
 
     def is_current(self, features: VideoFeatures) -> bool:
         """Whether stored `features` can be reused rather than recomputed."""
@@ -272,15 +283,8 @@ def get_features(session: Session, video_id: str) -> VideoFeatures | None:
 @lru_cache
 def get_enricher() -> Enricher:
     """The process-wide production enricher (one embedding model per process)."""
-    settings = get_settings()
     sessions = get_session_factory()
-    return Enricher(
-        sessions,
-        create_gateway(sessions),
-        SentenceTransformerProvider(
-            settings.embedding_model, cache_dir=settings.data_dir / "models"
-        ),
-    )
+    return Enricher(sessions, create_gateway(sessions), get_embedding_provider())
 
 
 def enrich_candidates(
@@ -292,8 +296,10 @@ def enrich_candidates(
 ) -> EnrichReport:
     """Enrich the candidates the next feed will rank (first seen within
     `FEED_CANDIDATE_DAYS`), newest first, then the top-tier and bottom-tier rated videos
-    the ranker compares them with. Up-to-date ones are skipped."""
+    the ranker compares them with. Up-to-date ones are skipped. Topics embedded by
+    another model are re-embedded first."""
     enricher = enricher or get_enricher()
+    enricher.refresh_topic_embeddings()
     sessions = sessions or get_session_factory()
     settings = settings or get_settings()
     since = (now or datetime.now(UTC)) - timedelta(days=settings.feed_candidate_days)

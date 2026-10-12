@@ -148,6 +148,7 @@ def build_feed(
     pool = load_rank_candidates(session, since=now - timedelta(days=settings.feed_candidate_days))
     # Uploads of channels unsubscribed since they were polled no longer belong.
     pool = [c for c in pool if c.source != SUBSCRIPTION or c.channel_id in curation]
+    topics = curation_prefs.topic_vectors(session, now=now)
     scored = rank(
         pool,
         curation=curation,
@@ -156,7 +157,8 @@ def build_feed(
             settings.feed_min_duration_seconds, settings.feed_max_duration_seconds
         ),
         keyword_mutes=KeywordMutes(curation_prefs.muted_keywords(session)),
-        embeddings=get_embeddings(session, (c.video_id for c in pool)),
+        topics=topics,
+        embeddings=get_embeddings(session, [c.video_id for c in pool]),
         rated_tiers=load_rated_tiers(session),
     )
     slots = compose(
