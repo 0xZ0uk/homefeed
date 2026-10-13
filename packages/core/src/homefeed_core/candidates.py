@@ -11,6 +11,8 @@ its own per-channel schedule. Every other source implements `CandidateSource`, a
 fails is logged and skipped without failing the run. Sources:
 - `related` (`RelatedVideosSource`): videos YouTube suggests next to the ones rated
   top tier, with the seed video's id as `source_detail` (for "Related to X (A+)").
+- `channel_graph` (`channel_graph.ChannelGraphSource`): new uploads of channels featured
+  by channels I like, with the featuring channel's id as `source_detail`.
 """
 
 import logging
@@ -32,6 +34,8 @@ logger = logging.getLogger(__name__)
 SUBSCRIPTION = "subscription"
 # Related videos of a top-tier rated video; source_detail is that video's id (Milestone 2).
 RELATED = "related"
+# Uploads of a channel featured by a liked channel; source_detail is the liked channel's id.
+CHANNEL_GRAPH = "channel_graph"
 
 
 @dataclass(frozen=True)
@@ -202,8 +206,14 @@ def generate(
 
 def default_sources(sessions: sessionmaker[Session] | None = None) -> list[CandidateSource]:
     """The production sources run by the daily feed job."""
+    from homefeed_core.channel_graph import ChannelGraphSource  # imports this module
+
     sessions = sessions or get_session_factory()
-    return [RelatedVideosSource(sessions, create_gateway(sessions))]
+    gateway = create_gateway(sessions)
+    return [
+        RelatedVideosSource(sessions, gateway),
+        ChannelGraphSource(sessions, gateway),
+    ]
 
 
 def _record_found(

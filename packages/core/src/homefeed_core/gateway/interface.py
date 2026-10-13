@@ -6,6 +6,7 @@ from homefeed_core.gateway.models import (
     ByteRange,
     Captions,
     ChannelUploads,
+    FeaturedChannel,
     Format,
     RelatedVideo,
     ResolvedUrl,
@@ -51,6 +52,13 @@ class Gateway(Protocol):
         self, channel_id: str, *, limit: int = DEFAULT_UPLOADS_LIMIT
     ) -> ChannelUploads:
         """The channel and its most recent `limit` uploads (videos tab), newest first."""
+        ...
+
+    def get_featured_channels(self, channel_id: str) -> list[FeaturedChannel]:
+        """The channels a channel features on its home tab, in its order, without
+        duplicates or the channel itself. Empty when it features none. Raises
+        `UnavailableError` if the channel doesn't exist.
+        """
         ...
 
     def resolve_url(self, url: str) -> ResolvedUrl:

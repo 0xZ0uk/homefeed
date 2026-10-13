@@ -148,6 +148,19 @@ class ChannelUploads:
 
 
 @dataclass(frozen=True)
+class FeaturedChannel:
+    """A channel another channel features on its page ("Featured channels")."""
+
+    id: str  # UC...
+    title: str
+    handle: str | None = None
+    url: str | None = None
+    thumbnail_url: str | None = None
+    subscriber_count: int | None = None  # as YouTube rounds it, e.g. 2_550_000
+    video_count: int | None = None
+
+
+@dataclass(frozen=True)
 class ResolvedVideo:
     video_id: str
     start_seconds: int | None = None

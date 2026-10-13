@@ -4,6 +4,7 @@ gateway = FakeGateway()
 channel = make_channel("UC" + "a" * 22, title="Woodworking", handle="@wood")
 gateway.add_channel(channel, [make_video("aaaaaaaaaaa", channel=channel)])
 gateway.add_related("aaaaaaaaaaa", [make_video("ccccccccccc", channel=channel)])
+gateway.add_featured(channel.id, [make_channel("UC" + "b" * 22, title="Carpentry")])
 gateway.fail("get_video", "bbbbbbbbbbb", UnavailableError("removed"))
 
 gateway.resolve_url("https://www.youtube.com/@wood")  # -> ResolvedChannel(channel)
@@ -27,6 +28,7 @@ from homefeed_core.gateway.models import (
     CaptionSegment,
     Channel,
     ChannelUploads,
+    FeaturedChannel,
     Format,
     RelatedVideo,
     ResolvedChannel,
@@ -47,6 +49,7 @@ class FakeGateway:
         self.channels: dict[str, Channel] = {}
         self.uploads: dict[str, list[UploadSummary]] = {}
         self.related: dict[str, list[RelatedVideo]] = {}
+        self.featured: dict[str, list[FeaturedChannel]] = {}
         self.urls: dict[str, ResolvedUrl] = {}
         self.failures: dict[tuple[str, str], GatewayError] = {}
         self.media: dict[str, bytes] = {}
@@ -78,6 +81,23 @@ class FakeGateway:
         for video in videos:
             self.add_video(video)
             self.uploads[channel.id].append(_summary(video))
+
+    def add_featured(
+        self, channel_id: str, channels: Iterable[Channel], *, subscriber_count: int | None = None
+    ) -> None:
+        """Make `channels` the featured channels of `channel_id`, which must be added.
+        The featured channels aren't added: add them to serve their uploads."""
+        self.featured[channel_id] = [
+            FeaturedChannel(
+                id=channel.id,
+                title=channel.title,
+                handle=channel.handle,
+                url=channel.url,
+                thumbnail_url=channel.thumbnail_url,
+                subscriber_count=subscriber_count,
+            )
+            for channel in channels
+        ]
 
     def add_url(self, url: str, resolved: ResolvedUrl) -> None:
         """Make `resolve_url(url)` return `resolved`, overriding the default resolution."""
@@ -126,6 +146,12 @@ class FakeGateway:
         if channel_id not in self.channels:
             raise UnavailableError(f"This channel does not exist: {channel_id}")
         return ChannelUploads(self.channels[channel_id], self.uploads[channel_id][:limit])
+
+    def get_featured_channels(self, channel_id: str) -> list[FeaturedChannel]:
+        self._call("get_featured_channels", channel_id)
+        if channel_id not in self.channels:
+            raise UnavailableError(f"This channel does not exist: {channel_id}")
+        return list(self.featured.get(channel_id, []))
 
     def resolve_url(self, url: str) -> ResolvedUrl:
         self._call("resolve_url", url)

@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from homefeed_core import (
+    channel_graph,
     curation,
     feeds,
     insights,
@@ -913,3 +914,97 @@ def activate_model(version_id: ModelVersionId, session: SessionDep) -> ModelVers
     if version is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Model version not found")
     return _model_version_out(version)
+
+
+# Channel graph and discovery
+
+CHANNEL_ERRORS: dict[int | str, dict[str, Any]] = {
+    404: {"model": ErrorDetail, "description": "The channel doesn't exist"},
+    502: {"model": ErrorDetail, "description": "YouTube could not be reached"},
+}
+
+
+@app.get("/channels/{channel_id}/featured", tags=["discovery"], responses=CHANNEL_ERRORS)
+def get_featured_channels(
+    channel_id: ChannelId, session: SessionDep, gateway: GatewayDep
+) -> list[channel_graph.GraphChannel]:
+    """The channels a channel features on its page, in its order, with whether I'm
+    subscribed to each. Kept for a week; a stale copy is served when YouTube fails."""
+    try:
+        return channel_graph.featured_channels(session, gateway, channel_id)
+    except GatewayError as error:
+        raise _gateway_http_error(error) from error
+
+
+class ChannelSummaryOut(BaseModel):
+    channel_id: str
+    title: str
+    handle: str | None
+    url: str | None
+    thumbnail_url: str | None
+    subscribed: bool
+
+
+class UploadOut(BaseModel):
+    id: str
+    title: str
+    duration_seconds: int | None
+    view_count: int | None
+    thumbnail_url: str | None
+    published_at: str | None = Field(description="Upload time, ISO 8601 UTC, when listed")
+    live_status: str | None
+
+
+class ChannelUploadsOut(BaseModel):
+    channel: ChannelSummaryOut
+    videos: list[UploadOut] = Field(description="Newest first")
+
+
+@app.get("/channels/{channel_id}/uploads", tags=["discovery"], responses=CHANNEL_ERRORS)
+def get_channel_uploads(
+    channel_id: ChannelId,
+    session: SessionDep,
+    gateway: GatewayDep,
+    limit: Annotated[int, Query(ge=1, le=50)] = 30,
+) -> ChannelUploadsOut:
+    """A channel and its most recent uploads, newest first, straight from YouTube."""
+    try:
+        uploads = gateway.get_channel_uploads(channel_id, limit=limit)
+    except GatewayError as error:
+        raise _gateway_http_error(error) from error
+    channel = uploads.channel
+    return ChannelUploadsOut(
+        channel=ChannelSummaryOut(
+            channel_id=channel.id,
+            title=channel.title,
+            handle=channel.handle,
+            url=channel.url,
+            thumbnail_url=channel.thumbnail_url,
+            subscribed=curation.get_channel(session, channel.id) is not None,
+        ),
+        videos=[
+            UploadOut(
+                id=video.id,
+                title=video.title,
+                duration_seconds=video.duration_seconds,
+                view_count=video.view_count,
+                thumbnail_url=video.thumbnail_url,
+                published_at=(format_timestamp(video.published_at) if video.published_at else None),
+                live_status=video.live_status,
+            )
+            for video in uploads.videos
+        ],
+    )
+
+
+@app.get("/discover/suggested-channels", tags=["discovery"])
+def get_suggested_channels(
+    gateway: GatewayDep, limit: Annotated[int, Query(ge=1, le=50)] = 20
+) -> list[channel_graph.SuggestedChannel]:
+    """Channels featured by channels I like (loved or liked subscriptions, channels of
+    top-tier rated videos) that I'm not subscribed to, most often featured first.
+
+    Liked channels whose featured channels were never fetched are fetched first (a few
+    per request); the daily feed job keeps the rest fresh.
+    """
+    return channel_graph.suggest(get_session_factory(), gateway, limit=limit)

@@ -17,6 +17,7 @@ from homefeed_core.gateway.models import (
     Channel,
     ChannelUploads,
     Chapter,
+    FeaturedChannel,
     Format,
     FormatKind,
     LiveStatus,
@@ -207,6 +208,39 @@ def related_from_info(info: Info) -> list[RelatedVideo]:
             )
         )
     return related
+
+
+# Featured channels. A featured request (see `ytdlp.py`) reads the channel's home tab
+# and returns {"id": <channel id>, "entries": [...]}, one entry per featured channel
+# (id, title, uploader_id, thumbnails, channel_follower_count, video_count).
+
+
+def featured_channels_from_info(info: Info) -> list[FeaturedChannel]:
+    """The featured channels in a featured response, in order, without duplicates or
+    the featuring channel itself. Entries without a valid channel id are skipped."""
+    owner = _require_str(info, "id")
+    featured: list[FeaturedChannel] = []
+    seen = {owner}
+    for raw in _list(info, "entries"):
+        if not isinstance(raw, Mapping):
+            continue
+        entry = cast(Info, raw)
+        channel_id = _str(entry, "id")
+        if channel_id is None or not CHANNEL_ID.match(channel_id) or channel_id in seen:
+            continue
+        seen.add(channel_id)
+        featured.append(
+            FeaturedChannel(
+                id=channel_id,
+                title=_str(entry, "title") or "",
+                handle=_handle(entry),
+                url=channel_url(channel_id),
+                thumbnail_url=_best_thumbnail(entry),
+                subscriber_count=_int(entry, "channel_follower_count"),
+                video_count=_int(entry, "video_count"),
+            )
+        )
+    return featured
 
 
 # Captions. A captions request (see `ytdlp.py`) picks one track from the video's info

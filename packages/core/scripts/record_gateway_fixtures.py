@@ -61,6 +61,21 @@ REQUESTS: dict[str, ExtractRequest] = {
     "related_unavailable": ExtractRequest(
         "https://www.youtube.com/watch?v=xxxxxxxxxxx", related=True
     ),
+    # Featured channels from the home tab (InnerTube `browse`).
+    "featured_veritasium": ExtractRequest(
+        f"https://www.youtube.com/channel/{VERITASIUM}", featured=True
+    ),
+    # Lists one channel twice.
+    "featured_jawed": ExtractRequest(
+        "https://www.youtube.com/channel/UC4QobU6STFB0P71PMvOGN5A", featured=True
+    ),
+    # Features no channels (Veritasium en Français).
+    "featured_none": ExtractRequest(
+        "https://www.youtube.com/channel/UCin0m13qWv3-051xlWlHamA", featured=True
+    ),
+    "featured_missing": ExtractRequest(
+        "https://www.youtube.com/channel/UCxxxxxxxxxxxxxxxxxxxxxx", featured=True
+    ),
 }
 
 CAPTION_SECONDS = 600

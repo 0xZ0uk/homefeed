@@ -142,7 +142,9 @@ def test_settings_value_must_be_json(sessions: sessionmaker[Session]) -> None:
 
 def test_bundled_migrations_are_numbered_from_one() -> None:
     versions = sorted(m.version for m in load_migrations())
-    assert versions == list(range(1, len(versions) + 1))
+    # Gaps are allowed: work merged from parallel branches reserves numbers up front.
+    assert versions[0] == 1
+    assert versions == sorted(set(versions))
 
 
 def test_migrations_apply_in_version_order(tmp_path: Path) -> None:
