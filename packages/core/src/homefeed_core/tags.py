@@ -553,9 +553,8 @@ def merge_tags(
 
     Video links move to the target. A video linked to both keeps one link, by these
     rules in order:
-    - a tombstone (removed by hand) on either side wins: the user removed that idea from
-      the video, so it stays removed;
-    - otherwise a manual link wins over an LLM one;
+    - a manual link (added by hand, not removed) wins: the user said the video is about it;
+    - otherwise a tombstone (removed by hand) wins over an LLM link, so it stays removed;
     - otherwise the higher confidence wins (the target's on a tie).
     The winner is the whole link (source, confidence, prompt version, time).
     """
@@ -588,9 +587,20 @@ def merge_tags(
         ),
         {"source": source.id, "target": target.id},
     ).all()
-    for video_id, *ranks in rows:
-        if ranks[3]:  # linked to the target too: the better link stays
-            if tuple(ranks[:3]) > tuple(ranks[4:]):
+    for (
+        video_id,
+        s_removed,
+        s_manual,
+        s_confidence,
+        linked,
+        t_removed,
+        t_manual,
+        t_confidence,
+    ) in rows:
+        if linked:  # linked to the target too: the better link stays
+            if _link_rank(s_removed, s_manual, s_confidence) > _link_rank(
+                t_removed, t_manual, t_confidence
+            ):
                 session.execute(
                     text("DELETE FROM video_tags WHERE video_id = :video AND tag_id = :target"),
                     {"video": video_id, "target": target.id},
@@ -607,6 +617,12 @@ def merge_tags(
         {"id": target.id, "now": timestamp},
     )
     return target
+
+
+def _link_rank(removed: bool, manual: bool, confidence: float) -> tuple[bool, bool, float]:
+    """How `merge_tags` ranks two links of one video: active manual, then tombstone, then
+    confidence."""
+    return (bool(manual) and not removed, bool(removed), confidence)
 
 
 def split_alias(

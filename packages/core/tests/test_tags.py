@@ -602,10 +602,10 @@ def test_merge_keeps_one_link_per_video(sessions: sessionmaker[Session]) -> None
         link(session, VIDEO, dst, confidence=0.9)
         link(session, OTHER, src, confidence=0.9)
         link(session, OTHER, dst, source="manual", confidence=1)
-        # A tombstone on either side wins over an active link, manual or not.
+        # An active manual link wins over a tombstone; a tombstone over an LLM link.
         link(session, other, src, removed=True)
         link(session, other, dst, source="manual", confidence=1)
-        link(session, third, src, source="manual", confidence=1)
+        link(session, third, src, confidence=0.9)
         link(session, third, dst, removed=True)
         # The higher confidence wins between two LLM links.
         link(session, fourth, src, confidence=0.8)
@@ -615,7 +615,7 @@ def test_merge_keeps_one_link_per_video(sessions: sessionmaker[Session]) -> None
 
         assert links(session, VIDEO) == [("dst", "manual", 1.0, None, False)]
         assert links(session, OTHER) == [("dst", "manual", 1.0, None, False)]
-        assert links(session, other) == [("dst", "llm", 0.5, None, True)]
+        assert links(session, other) == [("dst", "manual", 1.0, None, False)]
         assert links(session, third) == [("dst", "llm", 0.5, None, True)]
         assert links(session, fourth) == [("dst", "llm", 0.8, None, False)]
         assert session.execute(text("SELECT count(*) FROM video_tags")).scalar() == 5
