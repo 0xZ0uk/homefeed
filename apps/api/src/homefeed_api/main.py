@@ -1,4 +1,5 @@
 import datetime as dt
+import json
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager
 from functools import lru_cache
@@ -25,6 +26,7 @@ from sqlalchemy.orm import Session
 from homefeed_core import (
     channel_graph,
     curation,
+    exporter,
     external_sources,
     feeds,
     importer,
@@ -1312,3 +1314,29 @@ def import_takeout(
         )
     except importer.TakeoutFormatError as error:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
+
+
+@app.get(
+    "/export",
+    tags=["export"],
+    response_class=Response,
+    responses={
+        200: {
+            "description": "Everything as one JSON document, sent as a file download",
+            "content": {"application/json": {"schema": {"type": "object"}}},
+        }
+    },
+)
+def export_all(session: SessionDep) -> Response:
+    """Download all data as JSON: ratings, curation, feeds, library, models and settings.
+
+    See `homefeed_core.exporter` for the document's shape. Derived data (embeddings,
+    tags, the candidate pool) is left out, as are secrets and file paths.
+    """
+    data = exporter.export_data(session)
+    filename = f"homefeed-export-{data['exported_at'][:10]}.json"
+    return Response(
+        json.dumps(data, ensure_ascii=False, indent=2),
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
