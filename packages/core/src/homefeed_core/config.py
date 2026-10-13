@@ -39,9 +39,10 @@ class Settings(BaseSettings):
     # sentence-transformers model for content embeddings (downloaded into DATA_DIR/models).
     # Changing it re-embeds every video on its next enrichment; it must be 384-dimensional.
     embedding_model: str = "BAAI/bge-small-en-v1.5"
-    # LLM tagging (topic, depth, clickbait, rage-bait); see homefeed_core.llm_tags. The
-    # default is the hosted OpenRouter API, which needs OPENROUTER_API_KEY: without one,
-    # tagging is skipped (with a warning) and ranking goes on without tags.
+    # LLM tagging (topic, depth, clickbait, rage-bait, specific tags); see
+    # homefeed_core.llm_tags. The default is the hosted OpenRouter API, which needs
+    # OPENROUTER_API_KEY: without one, tagging is skipped (with a warning) and ranking
+    # goes on without tags.
     llm_provider: LLMProviderName = "openrouter"
     # Model name for the provider; empty means the provider's default
     # (openrouter: google/gemini-2.5-flash-lite, ollama: llama3.1:8b).
@@ -52,7 +53,8 @@ class Settings(BaseSettings):
     # OpenRouter API key (https://openrouter.ai/settings/keys).
     openrouter_api_key: SecretStr | None = None
     llm_timeout_seconds: float = 60.0
-    # At most this many videos are tagged per enrichment run, to bound cost.
+    # At most this many videos are tagged per enrichment run, to bound cost (also how
+    # fast a prompt version bump retags the library).
     llm_max_tags_per_run: int = 200
     # SponsorBlock (see homefeed_core.sponsorblock): the server, and the comma-separated
     # categories the watch page skips (empty turns skipping off).

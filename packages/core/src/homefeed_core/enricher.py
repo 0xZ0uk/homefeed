@@ -22,8 +22,8 @@ change), so topic boosts compare vectors from the same model.
 
 With an LLM provider configured (see homefeed_core.llm_tags), `enrich_candidates` then
 tags the same videos and every rated video (training uses their tags too) with topic,
-depth, clickbait and rage-bait. Tagging never fails the run: errors are logged and the
-untagged videos are tried again next time.
+depth, clickbait and rage-bait, and specific tags (homefeed_core.tags). Tagging never
+fails the run: errors are logged and the untagged videos are tried again next time.
 """
 
 import json
