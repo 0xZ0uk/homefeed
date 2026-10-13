@@ -262,3 +262,140 @@ def get_video_tags(session: Session, video_ids: Iterable[str]) -> dict[str, list
             VideoTag(tag_id, slug, label, cast(TagSource, source), confidence)
         )
     return result
+
+
+DEFAULT_TAG_LIMIT = 50
+MAX_TAG_LIMIT = 200
+TAG_QUERY_MAX_LENGTH = 100
+
+DEFAULT_TAG_VIDEOS_LIMIT = 24
+MAX_TAG_VIDEOS_LIMIT = 100
+
+
+@dataclass(frozen=True)
+class TagSummary:
+    """A tag with how many videos carry it."""
+
+    id: int
+    slug: str
+    label: str
+    video_count: int  # videos with a live (not removed) link, from any source
+
+
+@dataclass(frozen=True)
+class TagVideo:
+    """A video carrying a tag, with what a video card shows."""
+
+    video_id: str
+    title: str
+    duration_seconds: int | None
+    published_at: str | None  # ISO 8601 UTC
+    thumbnail_url: str | None
+    view_count: int | None
+    channel_id: str
+    channel_title: str
+    channel_thumbnail_url: str | None
+    watched: bool  # played or rated, as in the feed's `FeedItem.watched`
+
+
+def resolve_slug(session: Session, slug: str) -> Tag | None:
+    """The canonical tag for a slug that may be an alias (`rust-lang` -> `rust`), or None
+    when it is neither a tag nor an alias. Unlike `resolve_tag`, writes nothing."""
+    tag = get_tag(session, slug)
+    if tag is not None:
+        return tag
+    row = session.execute(
+        text(
+            """
+            SELECT t.id, t.slug, t.label
+            FROM tag_aliases AS a JOIN tags AS t ON t.id = a.tag_id
+            WHERE a.alias = :slug
+            """
+        ),
+        {"slug": slug},
+    ).one_or_none()
+    return None if row is None else Tag(*row)
+
+
+def list_tags(
+    session: Session,
+    query: str | None = None,
+    *,
+    limit: int = DEFAULT_TAG_LIMIT,
+    offset: int = 0,
+) -> list[TagSummary]:
+    """Tags carried by at least one video, most videos first (then by label), each with
+    its video count. With `query`, only tags whose slug or an alias contains the query's
+    slug (`Dovetail Joints` finds `dovetail-joints`); tags no video carries are left out."""
+    needle = slugify(query or "")
+    rows = session.execute(
+        text(
+            """
+            SELECT t.id, t.slug, t.label, count(*) AS n
+            FROM tags AS t JOIN video_tags AS vt ON vt.tag_id = t.id
+            WHERE vt.removed_at IS NULL
+              AND (:needle = '' OR instr(t.slug, :needle) > 0
+                   OR EXISTS (SELECT 1 FROM tag_aliases AS a
+                              WHERE a.tag_id = t.id AND instr(a.alias, :needle) > 0))
+            GROUP BY t.id
+            ORDER BY n DESC, t.label, t.id
+            LIMIT :limit OFFSET :offset
+            """
+        ),
+        {"needle": needle, "limit": limit, "offset": offset},
+    )
+    return [TagSummary(*row) for row in rows]
+
+
+def count_tag_videos(session: Session, tag_id: int) -> int:
+    """How many videos carry the tag (not counting removed links)."""
+    return session.execute(
+        text("SELECT count(*) FROM video_tags WHERE tag_id = :tag_id AND removed_at IS NULL"),
+        {"tag_id": tag_id},
+    ).scalar_one()
+
+
+def list_tag_videos(
+    session: Session,
+    tag_id: int,
+    *,
+    limit: int = DEFAULT_TAG_VIDEOS_LIMIT,
+    offset: int = 0,
+) -> list[TagVideo]:
+    """The videos carrying the tag from any source, newest published first (videos with no
+    publish date last), without removed links."""
+    rows = session.execute(
+        text(
+            """
+            SELECT v.id, v.title, v.duration_seconds, v.published_at, v.thumbnail_url,
+                   v.view_count, c.id, c.title, c.thumbnail_url,
+                   EXISTS (SELECT 1 FROM ratings AS r WHERE r.video_id = v.id)
+                   OR EXISTS (
+                       SELECT 1 FROM watch_events AS w
+                       WHERE w.video_id = v.id AND w.event_type = 'play'
+                   )
+            FROM video_tags AS vt
+            JOIN videos AS v ON v.id = vt.video_id
+            JOIN channels AS c ON c.id = v.channel_id
+            WHERE vt.tag_id = :tag_id AND vt.removed_at IS NULL
+            ORDER BY v.published_at IS NULL, v.published_at DESC, v.id
+            LIMIT :limit OFFSET :offset
+            """
+        ),
+        {"tag_id": tag_id, "limit": limit, "offset": offset},
+    )
+    return [
+        TagVideo(
+            video_id=row[0],
+            title=row[1],
+            duration_seconds=row[2],
+            published_at=row[3],
+            thumbnail_url=row[4],
+            view_count=row[5],
+            channel_id=row[6],
+            channel_title=row[7],
+            channel_thumbnail_url=row[8],
+            watched=bool(row[9]),
+        )
+        for row in rows
+    ]

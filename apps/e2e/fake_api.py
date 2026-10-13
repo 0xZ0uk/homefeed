@@ -83,6 +83,7 @@ BIRDS_VIDEOS = [
 # Tags as the LLM tagger would have stored them: (label, confidence) by video id.
 VIDEO_TAGS = {
     "wood0000002": [("workbench", 0.9), ("woodworking", 0.8), ("hand tools", 0.5)],
+    "wood0000003": [("woodworking", 0.7)],
 }
 
 
