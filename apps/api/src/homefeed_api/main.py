@@ -1821,3 +1821,61 @@ def export_all(session: SessionDep) -> Response:
         media_type="application/json",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+# Keep the tag routes last. `/tags/{slug}` matches any one-segment path, so literal routes
+# like `GET /tags/suggest` must be declared above it (routes match in declaration order).
+class TagDetail(BaseModel):
+    tag: tags.TagSummary = Field(
+        description="The canonical tag; its `slug` differs from the one asked for when that "
+        "was an alias. `video_count` is the total over all pages."
+    )
+    videos: list[tags.TagVideo] = Field(
+        description="One page of the videos carrying the tag, newest published first"
+    )
+
+
+TagSlug = Annotated[str, Path(max_length=100, description="A tag's slug, or one of its aliases")]
+
+
+@app.get("/tags", tags=["tags"])
+def list_tags(
+    session: SessionDep,
+    q: Annotated[
+        str | None,
+        Query(
+            max_length=tags.TAG_QUERY_MAX_LENGTH,
+            description="Only tags whose slug or an alias contains this text (as a slug)",
+        ),
+    ] = None,
+    limit: Annotated[int, Query(ge=1, le=tags.MAX_TAG_LIMIT)] = tags.DEFAULT_TAG_LIMIT,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> list[tags.TagSummary]:
+    """Tags carried by at least one video, most videos first, with their video counts."""
+    return tags.list_tags(session, q, limit=limit, offset=offset)
+
+
+@app.get(
+    "/tags/{slug}",
+    tags=["tags"],
+    responses={404: {"model": ErrorDetail, "description": "No such tag"}},
+)
+def get_tag(
+    slug: TagSlug,
+    session: SessionDep,
+    limit: Annotated[
+        int, Query(ge=1, le=tags.MAX_TAG_VIDEOS_LIMIT)
+    ] = tags.DEFAULT_TAG_VIDEOS_LIMIT,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> TagDetail:
+    """A tag and a page of its videos, from any source, without removed links.
+
+    An alias resolves to its canonical tag (compare `tag.slug` with the slug asked for).
+    """
+    tag = tags.resolve_slug(session, slug)
+    if tag is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such tag")
+    return TagDetail(
+        tag=tags.TagSummary(tag.id, tag.slug, tag.label, tags.count_tag_videos(session, tag.id)),
+        videos=tags.list_tag_videos(session, tag.id, limit=limit, offset=offset),
+    )
