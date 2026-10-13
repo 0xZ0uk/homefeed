@@ -411,3 +411,293 @@ def get_video_tags(session: Session, video_ids: Iterable[str]) -> dict[str, list
             VideoTag(tag_id, slug, label, cast(TagSource, source), confidence)
         )
     return result
+
+
+class DuplicateTagError(ValueError):
+    """The slug is already another tag's, or another tag's alias: merge the tags instead
+    (or split the alias out first)."""
+
+
+class SameTagError(ValueError):
+    """A tag can't be merged into itself."""
+
+
+@dataclass(frozen=True)
+class TagAlias:
+    alias: str  # a slug
+    source: Literal["auto", "user"]
+
+
+@dataclass(frozen=True)
+class AdminTag:
+    """A tag with what the Curation tab shows: its videos and other spellings."""
+
+    id: int
+    slug: str
+    label: str
+    video_count: int  # videos linked, removed links excluded
+    aliases: list[TagAlias]
+
+
+def _tag_by_id(session: Session, tag_id: int) -> Tag | None:
+    row = session.execute(
+        text("SELECT id, slug, label FROM tags WHERE id = :id"), {"id": tag_id}
+    ).one_or_none()
+    return None if row is None else Tag(*row)
+
+
+def _slug_owner(session: Session, slug: str) -> int | None:
+    """The id of the tag that has `slug` as its slug or as an alias, or None."""
+    row = session.execute(
+        text(
+            """
+            SELECT id FROM tags WHERE slug = :slug
+            UNION ALL SELECT tag_id FROM tag_aliases WHERE alias = :slug
+            """
+        ),
+        {"slug": slug},
+    ).first()
+    return None if row is None else row[0]
+
+
+def _embed_label(embedder: EmbeddingProvider | None, label: str) -> tuple[bytes | None, str | None]:
+    """(serialized embedding, model) of `label`; both None without an embedder, or if it
+    fails (the worker's `refresh_tag_embeddings` embeds the tag later)."""
+    if embedder is None:
+        return None, None
+    vector = _embed_labels(embedder, [label])[0]
+    if vector is None:
+        return None, None
+    return serialize_embedding(vector), embedder.model
+
+
+def _put_user_alias(session: Session, alias: str, tag_id: int, now: str) -> None:
+    """Make `alias` a user alias of `tag_id`, taking it over from any tag that has it."""
+    session.execute(
+        text(
+            """
+            INSERT INTO tag_aliases (alias, tag_id, source, created_at)
+            VALUES (:alias, :tag_id, 'user', :now)
+            ON CONFLICT (alias) DO UPDATE SET tag_id = excluded.tag_id, source = 'user'
+            """
+        ),
+        {"alias": alias, "tag_id": tag_id, "now": now},
+    )
+
+
+def rename_tag(
+    session: Session,
+    tag_id: int,
+    label: str,
+    *,
+    embedder: EmbeddingProvider | None = None,
+    now: datetime | None = None,
+) -> Tag | None:
+    """Give a tag a new label, and the slug that goes with it. None if there is no such tag.
+
+    The old slug becomes a 'user' alias of the tag, so proposals and links using the old
+    spelling still resolve to it. The label is embedded again if there is an `embedder`;
+    otherwise (or if embedding fails) the embedding is cleared, so the worker's
+    `refresh_tag_embeddings` makes a fresh one and the old label's vector never matches.
+    A new slug that is another tag's slug or alias raises `DuplicateTagError`: merge
+    the tags instead. If it is an alias of this very tag, the alias is dropped (a slug
+    is never both). A change of case or spacing only keeps the slug and changes the label.
+    Raises ValueError for a label that isn't usable (`is_usable`)."""
+    if not is_usable(label):
+        raise ValueError(
+            f"A tag label needs letters or digits and at most {LABEL_MAX_LENGTH} characters"
+        )
+    tag = _tag_by_id(session, tag_id)
+    if tag is None:
+        return None
+    label = clean_label(label)
+    slug = slugify(label)
+    timestamp = format_timestamp(now or datetime.now(UTC))
+    if slug != tag.slug:
+        owner = _slug_owner(session, slug)
+        if owner is not None and owner != tag.id:
+            raise DuplicateTagError(
+                f"“{label}” is already another tag; merge the tags instead of renaming"
+            )
+        session.execute(text("DELETE FROM tag_aliases WHERE alias = :slug"), {"slug": slug})
+        _put_user_alias(session, tag.slug, tag.id, timestamp)
+    embedding, model = _embed_label(embedder, label)
+    session.execute(
+        text(
+            """
+            UPDATE tags SET slug = :slug, label = :label, embedding = :embedding,
+                            embedding_model = :model, updated_at = :now
+            WHERE id = :id
+            """
+        ),
+        {
+            "id": tag.id,
+            "slug": slug,
+            "label": label,
+            "embedding": embedding,
+            "model": model,
+            "now": timestamp,
+        },
+    )
+    return Tag(tag.id, slug, label)
+
+
+def merge_tags(
+    session: Session, source_id: int, target_id: int, *, now: datetime | None = None
+) -> Tag | None:
+    """Fold the source tag into the target and delete it. Returns the target, or None if
+    either tag doesn't exist. Raises `SameTagError` for a tag and itself.
+
+    Spellings: the source's slug and all its aliases become 'user' aliases of the target,
+    so they resolve to it from now on, before any embedding match.
+
+    Video links move to the target. A video linked to both keeps one link, by these
+    rules in order:
+    - a tombstone (removed by hand) on either side wins: the user removed that idea from
+      the video, so it stays removed;
+    - otherwise a manual link wins over an LLM one;
+    - otherwise the higher confidence wins (the target's on a tie).
+    The winner is the whole link (source, confidence, prompt version, time).
+    """
+    if source_id == target_id:
+        raise SameTagError("A tag can't be merged into itself")
+    source = _tag_by_id(session, source_id)
+    target = _tag_by_id(session, target_id)
+    if source is None or target is None:
+        return None
+    timestamp = format_timestamp(now or datetime.now(UTC))
+    # Aliases first: deleting the source would cascade them away.
+    session.execute(
+        text("UPDATE tag_aliases SET tag_id = :target, source = 'user' WHERE tag_id = :source"),
+        {"source": source.id, "target": target.id},
+    )
+    _put_user_alias(session, source.slug, target.id, timestamp)
+    # #53: re-link topics from source to target here (UPDATE topics SET tag_id = :target
+    # WHERE tag_id = :source)
+    rows = session.execute(
+        text(
+            """
+            SELECT s.video_id,
+                   s.removed_at IS NOT NULL, s.source = 'manual', s.confidence,
+                   t.video_id IS NOT NULL,
+                   t.removed_at IS NOT NULL, t.source = 'manual', t.confidence
+            FROM video_tags AS s LEFT JOIN video_tags AS t
+              ON t.video_id = s.video_id AND t.tag_id = :target
+            WHERE s.tag_id = :source
+            """
+        ),
+        {"source": source.id, "target": target.id},
+    ).all()
+    for video_id, *ranks in rows:
+        if ranks[3]:  # linked to the target too: the better link stays
+            if tuple(ranks[:3]) > tuple(ranks[4:]):
+                session.execute(
+                    text("DELETE FROM video_tags WHERE video_id = :video AND tag_id = :target"),
+                    {"video": video_id, "target": target.id},
+                )
+            else:
+                continue  # the target's own link wins; the source's goes with the source
+        session.execute(
+            text("UPDATE video_tags SET tag_id = :target WHERE video_id = :video AND tag_id = :s"),
+            {"video": video_id, "target": target.id, "s": source.id},
+        )
+    session.execute(text("DELETE FROM tags WHERE id = :id"), {"id": source.id})
+    session.execute(
+        text("UPDATE tags SET updated_at = :now WHERE id = :id"),
+        {"id": target.id, "now": timestamp},
+    )
+    return target
+
+
+def split_alias(
+    session: Session,
+    alias: str,
+    *,
+    embedder: EmbeddingProvider | None = None,
+    now: datetime | None = None,
+) -> Tag | None:
+    """Detach an alias from its tag into a tag of its own, labelled from the alias
+    ("node-js" -> "node js"; rename it afterwards for a nicer label). Returns the new
+    tag, or None if there is no such alias.
+
+    Video links stay where they are: nothing records which videos meant the alias, so
+    the new tag starts without videos and gets them from future tagging.
+
+    Splits win over automatic matching. The alias row is deleted and the new tag takes
+    its slug, and slug lookup comes before aliases and embeddings in `resolve_tag`, so
+    this spelling resolves to the new tag from now on. The new tag is embedded from its
+    own label (with an `embedder`; otherwise the worker does it), so similar spellings
+    can match it by similarity, and the old tag's embedding is untouched."""
+    row = session.execute(
+        text("SELECT tag_id FROM tag_aliases WHERE alias = :alias"), {"alias": alias}
+    ).one_or_none()
+    if row is None:
+        return None
+    if get_tag(session, alias) is not None:  # can't happen: an alias is never a slug
+        raise DuplicateTagError(f"“{alias}” is already a tag")
+    label = alias.replace("-", " ")
+    embedding, model = _embed_label(embedder, label)
+    session.execute(text("DELETE FROM tag_aliases WHERE alias = :alias"), {"alias": alias})
+    new_id = session.execute(
+        text(
+            """
+            INSERT INTO tags (slug, label, embedding, embedding_model, created_at, updated_at)
+            VALUES (:slug, :label, :embedding, :model, :now, :now)
+            RETURNING id
+            """
+        ),
+        {
+            "slug": alias,
+            "label": label,
+            "embedding": embedding,
+            "model": model,
+            "now": format_timestamp(now or datetime.now(UTC)),
+        },
+    ).scalar_one()
+    return Tag(new_id, alias, label)
+
+
+def _like_pattern(query: str) -> str:
+    escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+def list_admin_tags(
+    session: Session, query: str | None = None, *, limit: int = 200
+) -> list[AdminTag]:
+    """Tags with video counts and aliases, most videos first (then by label). `query`
+    keeps the tags whose label, slug or an alias contains it, ignoring case and treating
+    spaces as hyphens for slugs and aliases."""
+    where = ""
+    params: dict[str, object] = {"limit": limit}
+    needle = (query or "").strip()
+    if needle:
+        where = r"""
+            WHERE t.label LIKE :q ESCAPE '\' OR t.slug LIKE :slug ESCAPE '\'
+               OR EXISTS (SELECT 1 FROM tag_aliases AS a
+                          WHERE a.tag_id = t.id AND a.alias LIKE :slug ESCAPE '\')
+            """
+        params["q"] = _like_pattern(needle)
+        params["slug"] = _like_pattern(slugify(needle) or needle.casefold())
+    rows = session.execute(
+        text(
+            f"""
+            SELECT t.id, t.slug, t.label,
+                   (SELECT count(*) FROM video_tags AS vt
+                    WHERE vt.tag_id = t.id AND vt.removed_at IS NULL) AS video_count
+            FROM tags AS t {where}
+            ORDER BY video_count DESC, t.label COLLATE NOCASE, t.id LIMIT :limit
+            """  # noqa: S608 - `where` is fixed text; values are bound
+        ),
+        params,
+    ).all()
+    by_tag: dict[int, list[TagAlias]] = {row.id: [] for row in rows}
+    if by_tag:
+        for tag_id, alias, source in session.execute(
+            text(
+                "SELECT tag_id, alias, source FROM tag_aliases WHERE tag_id IN :ids ORDER BY alias"
+            ).bindparams(bindparam("ids", expanding=True)),
+            {"ids": list(by_tag)},
+        ):
+            by_tag[tag_id].append(TagAlias(alias, cast(Literal["auto", "user"], source)))
+    return [AdminTag(row.id, row.slug, row.label, row.video_count, by_tag[row.id]) for row in rows]
