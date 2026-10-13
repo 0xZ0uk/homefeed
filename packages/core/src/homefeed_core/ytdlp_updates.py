@@ -106,12 +106,16 @@ class YtDlpVersions:
 
 
 _activated: str | None = None
+_activate_ran = False
 
 
 def activate() -> None:
     """Put the marked yt-dlp update on `sys.path`, if updates are on and it's newer than
     the bundled one. Call before yt-dlp is first imported. Never raises."""
-    global _activated
+    global _activated, _activate_ran
+    if _activate_ran:  # the API and the in-process worker both call this
+        return
+    _activate_ran = True
     try:
         if not get_settings().ytdlp_auto_update:
             return

@@ -34,6 +34,7 @@ def isolated(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(ytdlp_updates, "bundled_version", lambda: BUNDLED)
     monkeypatch.setattr(ytdlp_updates, "_activated", None)
+    monkeypatch.setattr(ytdlp_updates, "_activate_ran", False)
     monkeypatch.setattr(sys, "path", list(sys.path))
     monkeypatch.delitem(sys.modules, "yt_dlp", raising=False)  # as at process start
     get_settings.cache_clear()
@@ -280,3 +281,13 @@ def test_entry_points_activate_before_yt_dlp_is_imported(tmp_path: Path) -> None
         [sys.executable, "-I", "-c", script], cwd=tmp_path, env=env, capture_output=True, text=True
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_activate_runs_once_per_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("YTDLP_AUTO_UPDATE", "true")
+    get_settings.cache_clear()
+    calls: list[int] = []
+    monkeypatch.setattr(ytdlp_updates, "updates_dir", lambda: calls.append(1) or Path("/nope"))
+    ytdlp_updates.activate()
+    ytdlp_updates.activate()
+    assert calls == [1]
