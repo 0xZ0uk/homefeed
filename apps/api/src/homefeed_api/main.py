@@ -621,15 +621,37 @@ TopicWeight = Annotated[
 ]
 
 
+TopicMatchMode = Annotated[
+    curation.MatchMode,
+    Field(
+        description="What counts as a match: `embedding` (description similarity), `tag` "
+        "(the video carries the topic's tag) or `both` (the stronger of the two). The last "
+        "two need a tag."
+    ),
+]
+
+
 class TopicInput(BaseModel):
     name: TopicName
-    description: TopicDescription
+    description: TopicDescription | None = Field(
+        default=None,
+        min_length=1,
+        max_length=curation.TOPIC_DESCRIPTION_MAX_LENGTH,
+        description="Required unless the topic has a tag, whose label it defaults to",
+    )
     weight: TopicWeight
     decay: bool = Field(
         default=False,
         description=f"Halve the weight every {curation.TOPIC_HALF_LIFE_DAYS} days "
         "unless reaffirmed",
     )
+    tag: str | None = Field(
+        default=None,
+        max_length=100,
+        description="Slug (or alias) of the tag the topic is about; a tag has at most one "
+        "topic. Makes the default `match_mode` `tag`.",
+    )
+    match_mode: TopicMatchMode | None = None
 
 
 class TopicUpdateInput(BaseModel):
@@ -639,6 +661,7 @@ class TopicUpdateInput(BaseModel):
     description: TopicDescription | None = None
     weight: TopicWeight | None = None
     decay: bool | None = None
+    match_mode: TopicMatchMode | None = None
 
 
 TOPIC_NOT_FOUND: dict[int | str, dict[str, Any]] = {
@@ -662,8 +685,14 @@ def list_topics(session: SessionDep) -> list[curation.Topic]:
 def add_topic(body: TopicInput, session: SessionDep, embedder: EmbedderDep) -> curation.Topic:
     """Create a topic; its description is embedded right away.
 
-    A blank name or description is a 422 with a string `detail`.
+    A blank name or description, or an unknown tag, is a 422 with a string `detail`; a
+    name or tag that already has a topic is a 409.
     """
+    tag = None
+    if body.tag is not None:
+        tag = tags.resolve_slug(session, tags.slugify(body.tag))
+        if tag is None:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "No such tag")
     try:
         return curation.add_topic(
             session,
@@ -672,6 +701,8 @@ def add_topic(body: TopicInput, session: SessionDep, embedder: EmbedderDep) -> c
             description=body.description,
             weight=body.weight,
             decay=body.decay,
+            tag_id=None if tag is None else tag.id,
+            match_mode=body.match_mode,
         )
     except curation.DuplicateTopicError as error:
         raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
@@ -694,6 +725,7 @@ def update_topic(
             description=body.description,
             weight=body.weight,
             decay=body.decay,
+            match_mode=body.match_mode,
         )
     except curation.DuplicateTopicError as error:
         raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
@@ -1982,6 +2014,16 @@ def export_all(session: SessionDep) -> Response:
 
 # Keep the tag routes last. `/tags/{slug}` matches any one-segment path, so literal routes
 # like `GET /tags/suggest` must be declared above it (routes match in declaration order).
+class TagTopic(BaseModel):
+    """The subscription to a tag: the topic backed by it."""
+
+    id: int
+    weight: float = Field(description="The slider, -1 to 1")
+    effective_weight: float = Field(description="The weight now, after decay")
+    decay: bool
+    match_mode: curation.MatchMode
+
+
 class TagDetail(BaseModel):
     tag: tags.TagSummary = Field(
         description="The canonical tag; its `slug` differs from the one asked for when that "
@@ -1989,6 +2031,9 @@ class TagDetail(BaseModel):
     )
     videos: list[tags.TagVideo] = Field(
         description="One page of the videos carrying the tag, newest published first"
+    )
+    topic: TagTopic | None = Field(
+        description="The topic subscribing to this tag, or null when not subscribed"
     )
 
 
@@ -2035,4 +2080,48 @@ def get_tag(
     return TagDetail(
         tag=tags.TagSummary(tag.id, tag.slug, tag.label, tags.count_tag_videos(session, tag.id)),
         videos=tags.list_tag_videos(session, tag.id, limit=limit, offset=offset),
+        topic=_tag_topic(session, tag.id),
     )
+
+
+def _tag_topic(session: Session, tag_id: int) -> TagTopic | None:
+    topic = curation.topic_for_tag(session, tag_id)
+    if topic is None:
+        return None
+    return TagTopic(
+        id=topic.id,
+        weight=topic.weight,
+        effective_weight=topic.effective_weight,
+        decay=topic.decay,
+        match_mode=topic.match_mode,
+    )
+
+
+@app.post(
+    "/tags/{slug}/subscribe",
+    tags=["tags"],
+    responses={404: {"model": ErrorDetail, "description": "No such tag"}},
+)
+def subscribe_tag(slug: TagSlug, session: SessionDep, embedder: EmbedderDep) -> curation.Topic:
+    """Subscribe to a tag: its videos rank higher. Makes a tag-backed topic (weight +0.5,
+    matching by tag) named after the tag; change it with `PATCH /topics/{id}`. Returns the
+    existing topic if already subscribed."""
+    tag = tags.resolve_slug(session, slug)
+    if tag is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such tag")
+    topic, _ = curation.subscribe_tag(session, embedder, tag)
+    return topic
+
+
+@app.delete(
+    "/tags/{slug}/subscribe",
+    tags=["tags"],
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={404: {"model": ErrorDetail, "description": "No such tag, or not subscribed"}},
+)
+def unsubscribe_tag(slug: TagSlug, session: SessionDep) -> Response:
+    """Unsubscribe from a tag, deleting its topic."""
+    tag = tags.resolve_slug(session, slug)
+    if tag is None or not curation.unsubscribe_tag(session, tag.id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not subscribed to this tag")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

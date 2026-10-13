@@ -96,7 +96,8 @@ def build_app() -> "FastAPI":
     app.dependency_overrides[get_gateway] = lambda: STATE["gateway"]
     app.dependency_overrides[get_playback] = lambda: STATE["playback"]
     app.dependency_overrides[get_feed_poll] = lambda: None
-    app.dependency_overrides[get_embedder] = StubEmbeddingProvider
+    # A lambda: FastAPI would read the class's constructor parameters as request fields.
+    app.dependency_overrides[get_embedder] = lambda: StubEmbeddingProvider()
 
     @app.post("/__e2e__/reset", include_in_schema=False)
     def e2e_reset() -> Response:
