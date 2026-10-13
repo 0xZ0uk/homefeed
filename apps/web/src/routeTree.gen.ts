@@ -15,6 +15,7 @@ import { Route as InsightsRouteImport } from './routes/insights'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as LogoutRouteImport } from './routes/logout'
 import { Route as ModelsRouteImport } from './routes/models'
+import { Route as SearchRouteImport } from './routes/search'
 import { Route as WatchEventsRouteImport } from './routes/watch-events'
 import { Route as FeedDateRouteImport } from './routes/feed.$date'
 import { Route as WatchVideoIdRouteImport } from './routes/watch.$videoId'
@@ -51,6 +52,11 @@ const ModelsRoute = ModelsRouteImport.update({
   path: '/models',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SearchRoute = SearchRouteImport.update({
+  id: '/search',
+  path: '/search',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const WatchEventsRoute = WatchEventsRouteImport.update({
   id: '/watch-events',
   path: '/watch-events',
@@ -85,6 +91,7 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/logout': typeof LogoutRoute
   '/models': typeof ModelsRoute
+  '/search': typeof SearchRoute
   '/watch-events': typeof WatchEventsRoute
   '/feed/$date': typeof FeedDateRoute
   '/watch/$videoId': typeof WatchVideoIdRoute
@@ -98,6 +105,7 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/logout': typeof LogoutRoute
   '/models': typeof ModelsRoute
+  '/search': typeof SearchRoute
   '/watch-events': typeof WatchEventsRoute
   '/feed/$date': typeof FeedDateRoute
   '/watch/$videoId': typeof WatchVideoIdRoute
@@ -112,6 +120,7 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/logout': typeof LogoutRoute
   '/models': typeof ModelsRoute
+  '/search': typeof SearchRoute
   '/watch-events': typeof WatchEventsRoute
   '/feed/$date': typeof FeedDateRoute
   '/watch/$videoId': typeof WatchVideoIdRoute
@@ -127,6 +136,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/logout'
     | '/models'
+    | '/search'
     | '/watch-events'
     | '/feed/$date'
     | '/watch/$videoId'
@@ -140,6 +150,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/logout'
     | '/models'
+    | '/search'
     | '/watch-events'
     | '/feed/$date'
     | '/watch/$videoId'
@@ -153,6 +164,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/logout'
     | '/models'
+    | '/search'
     | '/watch-events'
     | '/feed/$date'
     | '/watch/$videoId'
@@ -167,6 +179,7 @@ export interface RootRouteChildren {
   LoginRoute: typeof LoginRoute
   LogoutRoute: typeof LogoutRoute
   ModelsRoute: typeof ModelsRoute
+  SearchRoute: typeof SearchRoute
   WatchEventsRoute: typeof WatchEventsRoute
   FeedDateRoute: typeof FeedDateRoute
   WatchVideoIdRoute: typeof WatchVideoIdRoute
@@ -218,6 +231,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ModelsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/search': {
+      id: '/search'
+      path: '/search'
+      fullPath: '/search'
+      preLoaderRoute: typeof SearchRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/watch-events': {
       id: '/watch-events'
       path: '/watch-events'
@@ -263,6 +283,7 @@ const rootRouteChildren: RootRouteChildren = {
   LoginRoute: LoginRoute,
   LogoutRoute: LogoutRoute,
   ModelsRoute: ModelsRoute,
+  SearchRoute: SearchRoute,
   WatchEventsRoute: WatchEventsRoute,
   FeedDateRoute: FeedDateRoute,
   WatchVideoIdRoute: WatchVideoIdRoute,

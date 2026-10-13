@@ -40,7 +40,7 @@ def poll_subscriptions() -> None:
 
 def generate_candidates() -> None:
     """Run the candidate sources other than subscriptions (related videos of top-tier
-    ratings); a failing source is logged and skipped."""
+    ratings, due saved searches); a failing source is logged and skipped."""
     report = candidates.generate()
     for source, video_ids in report.new.items():
         logger.info("Candidate source %r found %d new candidates", source, len(video_ids))

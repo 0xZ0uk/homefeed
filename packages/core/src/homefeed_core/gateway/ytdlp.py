@@ -1,5 +1,6 @@
 """The yt-dlp implementation of the Gateway. The only module that imports yt-dlp."""
 
+import base64
 import json
 import logging
 import random
@@ -8,6 +9,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, cast
+from urllib.parse import quote, urlencode
 
 import yt_dlp
 from yt_dlp.extractor.youtube import YoutubeIE, YoutubeTabIE
@@ -22,7 +24,13 @@ from homefeed_core.gateway.errors import (
     UnavailableError,
 )
 from homefeed_core.gateway.events import EventRecorder, ExtractorEvent
-from homefeed_core.gateway.interface import DEFAULT_RELATED_LIMIT, DEFAULT_UPLOADS_LIMIT
+from homefeed_core.gateway.interface import (
+    DEFAULT_RELATED_LIMIT,
+    DEFAULT_SEARCH_LIMIT,
+    DEFAULT_UPLOADS_LIMIT,
+    check_search_limit,
+    normalize_search_query,
+)
 from homefeed_core.gateway.media import HttpMediaFetcher, MediaFetcher, MediaStream
 from homefeed_core.gateway.models import (
     ByteRange,
@@ -32,6 +40,8 @@ from homefeed_core.gateway.models import (
     RelatedVideo,
     ResolvedChannel,
     ResolvedUrl,
+    SearchFilters,
+    SearchResult,
     Video,
 )
 from homefeed_core.gateway.normalize import (
@@ -44,6 +54,7 @@ from homefeed_core.gateway.normalize import (
     formats_from_info,
     pick_caption_track,
     related_from_info,
+    search_results_from_info,
     video_from_info,
 )
 from homefeed_core.gateway.resilience import RateLimiter, RetryPolicy, Sleep, call_with_retries
@@ -351,6 +362,20 @@ class YtDlpGateway:
             "get_related", video_id, request, lambda info: related_from_info(info)[:limit]
         )
 
+    def search(
+        self,
+        query: str,
+        filters: SearchFilters | None = None,
+        *,
+        limit: int = DEFAULT_SEARCH_LIMIT,
+    ) -> list[SearchResult]:
+        query = normalize_search_query(query)
+        check_search_limit(limit)
+        request = ExtractRequest(search_url(query, filters, limit), flat=True, limit=limit)
+        return self._run(
+            "search", query, request, lambda info: search_results_from_info(info)[:limit]
+        )
+
     def get_channel_uploads(
         self, channel_id: str, *, limit: int = DEFAULT_UPLOADS_LIMIT
     ) -> ChannelUploads:
@@ -453,6 +478,38 @@ class YtDlpGateway:
                 error=str(error) if error else None,
             )
         )
+
+
+# YouTube's search filters travel in the results page's `sp` parameter: a base64
+# protobuf message with the sort order as field 1 and the filters as message field 2
+# (upload date = 1, result type = 2, duration = 3).
+_SORT_VALUES = {"relevance": 0, "rating": 1, "upload_date": 2, "view_count": 3}
+_UPLOAD_DATE_VALUES = {"hour": 1, "today": 2, "week": 3, "month": 4, "year": 5}
+_DURATION_VALUES = {"short": 1, "long": 2, "medium": 3}
+_TYPE_VIDEO = 1
+
+
+def search_url(query: str, filters: SearchFilters | None, limit: int) -> str:
+    """What yt-dlp is asked for: `ytsearchN:<query>` for a plain search, or YouTube's
+    results page with the filters encoded in `sp` otherwise."""
+    if filters is None or filters.is_default:
+        return f"ytsearch{limit}:{query}"
+    params = urlencode({"search_query": query, "sp": search_params(filters)}, quote_via=quote)
+    return f"https://www.youtube.com/results?{params}"
+
+
+def search_params(filters: SearchFilters) -> str:
+    """The `sp` value for `filters` (results are always restricted to videos)."""
+    nested = bytes([0x10, _TYPE_VIDEO])  # field 2 (type) = video
+    if filters.upload_date is not None:
+        nested = bytes([0x08, _UPLOAD_DATE_VALUES[filters.upload_date]]) + nested
+    if filters.duration is not None:
+        nested += bytes([0x18, _DURATION_VALUES[filters.duration]])
+    message = bytes([0x12, len(nested)]) + nested  # field 2 (filters)
+    sort = _SORT_VALUES[filters.sort]
+    if sort:
+        message = bytes([0x08, sort]) + message  # field 1 (sort)
+    return base64.b64encode(message).decode()
 
 
 def _check_video_id(video_id: str) -> None:

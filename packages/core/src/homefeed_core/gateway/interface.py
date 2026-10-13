@@ -9,11 +9,32 @@ from homefeed_core.gateway.models import (
     Format,
     RelatedVideo,
     ResolvedUrl,
+    SearchFilters,
+    SearchResult,
     Video,
 )
 
 DEFAULT_UPLOADS_LIMIT = 30
 DEFAULT_RELATED_LIMIT = 20
+DEFAULT_SEARCH_LIMIT = 20
+MAX_SEARCH_LIMIT = 50
+SEARCH_QUERY_MAX_LENGTH = 200
+
+
+def normalize_search_query(query: str) -> str:
+    """Trim and collapse inner whitespace. Raises `ValueError` if nothing is left or the
+    result is longer than `SEARCH_QUERY_MAX_LENGTH`."""
+    normalized = " ".join(query.split())
+    if not normalized:
+        raise ValueError("Search query is empty")
+    if len(normalized) > SEARCH_QUERY_MAX_LENGTH:
+        raise ValueError(f"Search query is longer than {SEARCH_QUERY_MAX_LENGTH} characters")
+    return normalized
+
+
+def check_search_limit(limit: int) -> None:
+    if not 1 <= limit <= MAX_SEARCH_LIMIT:
+        raise ValueError(f"limit must be between 1 and {MAX_SEARCH_LIMIT}")
 
 
 class Gateway(Protocol):
@@ -44,6 +65,19 @@ class Gateway(Protocol):
         """Up to `limit` videos YouTube suggests next to a video (its watch page's
         related list), in YouTube's order. Playlists, mixes and Shorts shelves are left
         out. Raises `UnavailableError` if the video can't be watched.
+        """
+        ...
+
+    def search(
+        self,
+        query: str,
+        filters: SearchFilters | None = None,
+        *,
+        limit: int = DEFAULT_SEARCH_LIMIT,
+    ) -> list[SearchResult]:
+        """Up to `limit` (at most `MAX_SEARCH_LIMIT`) videos YouTube finds for `query`,
+        in its order, narrowed by `filters`. Raises `ValueError` for a blank or too long
+        query (see `normalize_search_query`).
         """
         ...
 

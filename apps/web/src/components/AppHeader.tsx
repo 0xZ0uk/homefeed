@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 
 import { LogoutButton } from "#/components/LogoutButton";
 
-/** Site title and the links every page needs: home, curation, models and log out. */
+/** Site title and the links every page needs: home, search, curation, insights, models and log out. */
 export function AppHeader({ title = "Homefeed" }: { title?: string }) {
   return (
     <header className="flex flex-wrap items-baseline justify-between gap-4">
@@ -14,6 +14,12 @@ export function AppHeader({ title = "Homefeed" }: { title?: string }) {
           className="underline aria-[current=page]:font-medium aria-[current=page]:no-underline"
         >
           Today
+        </Link>
+        <Link
+          to="/search"
+          className="underline aria-[current=page]:font-medium aria-[current=page]:no-underline"
+        >
+          Search
         </Link>
         <Link
           to="/curation"

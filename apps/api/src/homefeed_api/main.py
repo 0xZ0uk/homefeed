@@ -18,14 +18,23 @@ from homefeed_core import (
     poller,
     ranking_models,
     ratings,
+    saved_searches,
     videos,
     watch_events,
 )
 from homefeed_core.db import get_session_factory
 from homefeed_core.embeddings import EmbeddingProvider, get_embedding_provider
 from homefeed_core.gateway import (
+    DEFAULT_SEARCH_LIMIT,
+    MAX_SEARCH_LIMIT,
+    SEARCH_QUERY_MAX_LENGTH,
     Gateway,
     GatewayError,
+    SearchDuration,
+    SearchFilters,
+    SearchResult,
+    SearchSort,
+    SearchUploadDate,
     UnavailableError,
     UnsupportedUrlError,
     create_gateway,
@@ -486,6 +495,157 @@ def delete_topic(topic_id: TopicId, session: SessionDep) -> Response:
     """Remove a topic."""
     if not curation.delete_topic(session, topic_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Topic not found")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+SearchQuery = Annotated[
+    str,
+    Field(
+        min_length=1,
+        max_length=SEARCH_QUERY_MAX_LENGTH,
+        description="What to search YouTube for",
+    ),
+]
+SEARCH_ERRORS: dict[int | str, dict[str, Any]] = {
+    502: {"model": ErrorDetail, "description": "YouTube could not be reached"}
+}
+
+
+@app.get("/search", tags=["search"], responses=SEARCH_ERRORS)
+def search_videos(
+    gateway: GatewayDep,
+    q: Annotated[
+        str,
+        Query(min_length=1, max_length=SEARCH_QUERY_MAX_LENGTH, description="Search query"),
+    ],
+    sort: Annotated[SearchSort, Query(description="Result order")] = "relevance",
+    upload_date: Annotated[
+        SearchUploadDate | None, Query(description="Only videos uploaded within the last ...")
+    ] = None,
+    duration: Annotated[
+        SearchDuration | None,
+        Query(description="short: under 4 minutes, medium: 4-20 minutes, long: over 20"),
+    ] = None,
+    limit: Annotated[int, Query(ge=1, le=MAX_SEARCH_LIMIT)] = DEFAULT_SEARCH_LIMIT,
+) -> list[SearchResult]:
+    """Search YouTube for videos, in YouTube's order. A blank query is a 422 with a
+    string `detail`."""
+    filters = SearchFilters(sort=sort, upload_date=upload_date, duration=duration)
+    try:
+        return gateway.search(q, filters, limit=limit)
+    except ValueError as error:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
+    except GatewayError as error:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(error)) from error
+
+
+class SearchFiltersInput(BaseModel):
+    sort: SearchSort = "relevance"
+    upload_date: SearchUploadDate | None = Field(
+        default=None, description="Only videos uploaded within the last ..."
+    )
+    duration: SearchDuration | None = Field(
+        default=None, description="short: under 4 minutes, medium: 4-20 minutes, long: over 20"
+    )
+
+    def to_filters(self) -> SearchFilters:
+        return SearchFilters(sort=self.sort, upload_date=self.upload_date, duration=self.duration)
+
+
+class SavedSearchInput(BaseModel):
+    query: SearchQuery
+    filters: SearchFiltersInput = Field(default_factory=SearchFiltersInput)
+    schedule: saved_searches.Schedule = Field(
+        default=saved_searches.DEFAULT_SCHEDULE,
+        description="How often its results are added to the candidates",
+    )
+
+
+class SavedSearchUpdateInput(BaseModel):
+    """Fields to change; omitted fields keep their current value."""
+
+    query: SearchQuery | None = None
+    filters: SearchFiltersInput | None = None
+    schedule: saved_searches.Schedule | None = None
+
+
+SAVED_SEARCH_NOT_FOUND: dict[int | str, dict[str, Any]] = {
+    404: {"model": ErrorDetail, "description": "No such saved search"}
+}
+SavedSearchId = Annotated[int, Path(ge=1, description="Saved search id")]
+
+
+@app.get("/saved-searches", tags=["saved-searches"])
+def list_saved_searches(session: SessionDep) -> list[saved_searches.SavedSearch]:
+    """All saved searches, alphabetically by query."""
+    return saved_searches.list_saved_searches(session)
+
+
+@app.post(
+    "/saved-searches",
+    tags=["saved-searches"],
+    status_code=status.HTTP_201_CREATED,
+    responses={200: {"model": saved_searches.SavedSearch, "description": "Already saved"}},
+)
+def add_saved_search(
+    body: SavedSearchInput, session: SessionDep, response: Response
+) -> saved_searches.SavedSearch:
+    """Save a search; its results are added to the candidates on its schedule.
+
+    Saving the same query (in any case) with the same filters again returns 200 with the
+    existing search. A blank query is a 422 with a string `detail`.
+    """
+    try:
+        search, created = saved_searches.add_saved_search(
+            session, body.query, body.filters.to_filters(), schedule=body.schedule
+        )
+    except ValueError as error:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
+    if not created:
+        response.status_code = status.HTTP_200_OK
+    return search
+
+
+@app.patch(
+    "/saved-searches/{search_id}",
+    tags=["saved-searches"],
+    responses={
+        **SAVED_SEARCH_NOT_FOUND,
+        409: {"model": ErrorDetail, "description": "Another saved search is the same"},
+    },
+)
+def update_saved_search(
+    search_id: SavedSearchId, body: SavedSearchUpdateInput, session: SessionDep
+) -> saved_searches.SavedSearch:
+    """Change a saved search's query, filters or schedule. A new query or filters
+    make it run with the next candidate run."""
+    try:
+        search = saved_searches.update_saved_search(
+            session,
+            search_id,
+            query=body.query,
+            filters=body.filters.to_filters() if body.filters is not None else None,
+            schedule=body.schedule,
+        )
+    except saved_searches.DuplicateSavedSearchError as error:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
+    if search is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Saved search not found")
+    return search
+
+
+@app.delete(
+    "/saved-searches/{search_id}",
+    tags=["saved-searches"],
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=SAVED_SEARCH_NOT_FOUND,
+)
+def delete_saved_search(search_id: SavedSearchId, session: SessionDep) -> Response:
+    """Delete a saved search. Candidates it already found stay."""
+    if not saved_searches.delete_saved_search(session, search_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Saved search not found")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
