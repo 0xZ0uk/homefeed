@@ -12,15 +12,18 @@ from homefeed_core.tags import (
     ProposedTag,
     Tag,
     VideoTag,
+    add_manual_tag,
     clean_label,
     find_tag,
     get_tag,
     get_video_tags,
     is_usable,
     refresh_tag_embeddings,
+    remove_video_tag,
     resolve_tag,
     set_llm_tags,
     slugify,
+    suggest_tags,
     top_tag_labels,
 )
 
@@ -438,3 +441,97 @@ def test_top_tag_labels_by_video_count_without_removed_links(
 
         assert top_tag_labels(session, 2) == ["Baking", "Rust"]
         assert top_tag_labels(session, 10) == ["Baking", "Chess", "Rust"]
+
+
+def test_add_manual_tag_resolves_and_links_with_confidence_one(
+    sessions: sessionmaker[Session],
+) -> None:
+    with sessions.begin() as session:
+        set_llm_tags(session, VIDEO, [ProposedTag("Woodworking", 0.7)], prompt_version=2)
+
+        tag = add_manual_tag(session, VIDEO, "  #Wood-working ")  # an alias of the tag
+
+        assert tag == get_tag(session, "woodworking")
+        assert links(session, VIDEO) == [("woodworking", "manual", 1.0, None, False)]
+        new = add_manual_tag(session, VIDEO, "Hand Tools")
+        assert new is not None and new.slug == "hand-tools"
+        assert [t.slug for t in get_video_tags(session, [VIDEO])[VIDEO]] == [
+            "hand-tools",
+            "woodworking",
+        ]
+        assert add_manual_tag(session, VIDEO, "***") is None
+        assert add_manual_tag(session, VIDEO, "x" * 60) is None
+
+
+def test_manual_tags_survive_retagging(sessions: sessionmaker[Session]) -> None:
+    with sessions.begin() as session:
+        add_manual_tag(session, VIDEO, "rust")  # also proposed by the LLM
+        add_manual_tag(session, VIDEO, "embedded")
+        set_llm_tags(session, VIDEO, [ProposedTag("rust", 0.4)], prompt_version=3)
+
+        assert links(session, VIDEO) == [
+            ("embedded", "manual", 1.0, None, False),
+            ("rust", "manual", 1.0, None, False),
+        ]
+
+
+def test_removed_tags_are_tombstoned_and_not_re_added(sessions: sessionmaker[Session]) -> None:
+    with sessions.begin() as session:
+        set_llm_tags(
+            session, VIDEO, [ProposedTag("rust", 0.9), ProposedTag("cargo", 0.5)], prompt_version=2
+        )
+        add_manual_tag(session, VIDEO, "embedded")
+
+        assert remove_video_tag(session, VIDEO, "cargo")
+        assert remove_video_tag(session, VIDEO, "embedded")  # manual tags too
+        assert not remove_video_tag(session, VIDEO, "cargo")  # already removed
+        assert not remove_video_tag(session, VIDEO, "nope")
+        assert not remove_video_tag(session, OTHER, "rust")  # not on that video
+
+        set_llm_tags(
+            session,
+            VIDEO,
+            [ProposedTag("cargo", 0.9), ProposedTag("embedded", 0.9), ProposedTag("rust", 0.8)],
+            prompt_version=3,
+        )
+
+        assert [t.slug for t in get_video_tags(session, [VIDEO])[VIDEO]] == ["rust"]
+        assert [(slug, removed) for slug, _, _, _, removed in links(session, VIDEO)] == [
+            ("cargo", True),
+            ("embedded", True),
+            ("rust", False),
+        ]
+
+
+def test_adding_a_removed_tag_back_makes_it_manual(sessions: sessionmaker[Session]) -> None:
+    with sessions.begin() as session:
+        set_llm_tags(session, VIDEO, [ProposedTag("cargo", 0.5)], prompt_version=2)
+        remove_video_tag(session, VIDEO, "cargo")
+
+        add_manual_tag(session, VIDEO, "Cargo")
+        set_llm_tags(session, VIDEO, [], prompt_version=3)
+
+        assert links(session, VIDEO) == [("cargo", "manual", 1.0, None, False)]
+
+
+def test_suggest_tags_matches_slugs_and_aliases_by_prefix_then_use(
+    sessions: sessionmaker[Session],
+) -> None:
+    with sessions.begin() as session:
+        set_llm_tags(
+            session,
+            VIDEO,
+            [ProposedTag("rust", 0.9), ProposedTag("trust falls", 0.5), ProposedTag("go", 0.5)],
+            prompt_version=2,
+        )
+        set_llm_tags(session, OTHER, [ProposedTag("trust falls", 0.5)], prompt_version=2)
+        resolve_tag(session, "rustlang")
+        remove_video_tag(session, OTHER, "trust-falls")
+
+        assert [(s.slug, s.video_count) for s in suggest_tags(session, "Rus")] == [
+            ("rust", 1),
+            ("rustlang", 0),
+            ("trust-falls", 1),
+        ]
+        assert [s.slug for s in suggest_tags(session, "", limit=2)] == ["go", "rust"]
+        assert suggest_tags(session, "100%") == []

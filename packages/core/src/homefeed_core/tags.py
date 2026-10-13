@@ -27,7 +27,8 @@ Videos link to tags in `video_tags`, with a source: `llm` (proposed by the tagge
 homefeed_core.llm_tags, with the model's confidence and the prompt version) or `manual`
 (added by hand, confidence 1). `set_llm_tags` replaces a video's LLM links on each
 retagging and leaves manual links alone. A link with `removed_at` set is a tombstone,
-removed by hand: retagging never brings it back, and readers (`get_video_tags`) skip it.
+removed by hand (`remove_video_tag`): retagging never brings it back, and readers
+(`get_video_tags`) skip it. `add_manual_tag` adds a tag by hand, clearing a tombstone.
 """
 
 import logging
@@ -548,3 +549,86 @@ def list_tag_videos(
         )
         for row in rows
     ]
+
+
+def add_manual_tag(
+    session: Session, video_id: str, value: str, *, now: datetime | None = None
+) -> Tag | None:
+    """Tag `video_id` by hand with `value`, resolved like an LLM proposal (`resolve_tag`).
+
+    The link is `manual` with confidence 1, whatever it was before: an LLM link becomes
+    manual (so retagging keeps it) and a tombstone is cleared. None when `value` isn't
+    usable as a tag. The video must exist.
+    """
+    tag = resolve_tag(session, value, now=now)
+    if tag is None:
+        return None
+    session.execute(
+        text(
+            """
+            INSERT INTO video_tags (video_id, tag_id, source, confidence, prompt_version,
+                                    tagged_at, removed_at)
+            VALUES (:video_id, :tag_id, 'manual', 1, NULL, :now, NULL)
+            ON CONFLICT (video_id, tag_id) DO UPDATE SET
+                source = 'manual',
+                confidence = 1,
+                prompt_version = NULL,
+                tagged_at = excluded.tagged_at,
+                removed_at = NULL
+            """
+        ),
+        {"video_id": video_id, "tag_id": tag.id, "now": format_timestamp(now or datetime.now(UTC))},
+    )
+    return tag
+
+
+def remove_video_tag(
+    session: Session, video_id: str, slug: str, *, now: datetime | None = None
+) -> bool:
+    """Remove the tag with this slug from `video_id` by hand, leaving a tombstone so that
+    retagging never adds it back (manual links are tombstoned too). False when the video
+    has no such tag, or it was already removed."""
+    result = session.execute(
+        text(
+            """
+            UPDATE video_tags SET removed_at = :now
+            WHERE video_id = :video_id AND removed_at IS NULL
+              AND tag_id = (SELECT id FROM tags WHERE slug = :slug)
+            """
+        ),
+        {"video_id": video_id, "slug": slug, "now": format_timestamp(now or datetime.now(UTC))},
+    )
+    return result.rowcount > 0  # type: ignore[attr-defined]
+
+
+@dataclass(frozen=True)
+class TagSuggestion:
+    slug: str
+    label: str
+    video_count: int  # videos currently carrying the tag
+
+
+def suggest_tags(session: Session, query: str, *, limit: int = 8) -> list[TagSuggestion]:
+    """Existing tags to offer while typing `query`: those whose slug or an alias contains
+    the query's slug, prefix matches first, then the most used. Without a query, the most
+    used tags."""
+    slug = slugify(clean_label(query))
+    escaped = slug.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    rows = session.execute(
+        text(
+            """
+            SELECT t.slug, t.label,
+                   (SELECT count(*) FROM video_tags AS vt
+                    WHERE vt.tag_id = t.id AND vt.removed_at IS NULL) AS video_count
+            FROM tags AS t
+            WHERE :slug = ''
+               OR t.slug LIKE '%' || :escaped || '%' ESCAPE '\\'
+               OR EXISTS (SELECT 1 FROM tag_aliases AS a
+                          WHERE a.tag_id = t.id AND a.alias LIKE '%' || :escaped || '%' ESCAPE '\\')
+            ORDER BY t.slug LIKE :escaped || '%' ESCAPE '\\' DESC, video_count DESC, t.slug
+            LIMIT :limit
+            """
+        ),
+        {"slug": slug, "escaped": escaped, "limit": limit},
+    )
+    return [TagSuggestion(*row) for row in rows]

@@ -92,7 +92,7 @@ function Watch() {
           <SponsorSkip videoId={video.id} />
           <div className="flex flex-col gap-2">
             <h2 className="text-xl leading-7 font-bold">{video.title}</h2>
-            <VideoTags tags={video.tags} />
+            <VideoTags videoId={video.id} tags={video.tags} />
           </div>
           <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
             <div className="flex min-w-0 items-center gap-3">
