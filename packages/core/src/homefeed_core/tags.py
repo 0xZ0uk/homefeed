@@ -12,7 +12,7 @@ map to a tag through `tag_aliases`, so variants of one idea share a tag.
    `woodworking`, `node-js` is `nodejs`); the new spelling is recorded as an alias;
 4. when an embedder is passed, the existing tag whose embedding is most similar to the
    text's, if the cosine similarity reaches the threshold (`TAG_MERGE_THRESHOLD`,
-   0.88 by default); the spelling is recorded as an alias, as in 3;
+   0.92 by default); the spelling is recorded as an alias, as in 3;
 5. otherwise, a new tag labelled with the text (and embedded, if there is an embedder).
 
 Aliases are checked before embeddings, so an alias made by hand (source 'user') always
@@ -51,8 +51,12 @@ LABEL_MAX_LENGTH = 50
 
 # Cosine similarity from which a proposed tag is another spelling of an existing one.
 # Conservative: a wrong merge hides a distinction, a missed one only leaves a duplicate
-# for the user to merge by hand.
-DEFAULT_MERGE_THRESHOLD = 0.88
+# for the user to merge by hand. Measured with bge-small-en-v1.5 on short labels:
+# plurals and spelling variants score 0.93+ ("formula 1" / "formula one" 0.96), but
+# related, distinct tags reach 0.90 ("nba" / "basketball"), and abbreviations often
+# score lower than that ("js" / "javascript" 0.87), so those are left to the prompt's
+# list of existing tags and to merges by hand.
+DEFAULT_MERGE_THRESHOLD = 0.92
 
 TagSource = Literal["llm", "manual"]
 

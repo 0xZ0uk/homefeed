@@ -59,7 +59,7 @@ class Settings(BaseSettings):
     # Cosine similarity from which a proposed tag is merged into the most similar existing
     # one (as an alias) instead of becoming a new tag; see homefeed_core.tags. Higher
     # merges less.
-    tag_merge_threshold: float = 0.88
+    tag_merge_threshold: float = 0.92
     # SponsorBlock (see homefeed_core.sponsorblock): the server, and the comma-separated
     # categories the watch page skips (empty turns skipping off).
     sponsorblock_url: str = "https://sponsor.ajay.app"

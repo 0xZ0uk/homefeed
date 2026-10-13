@@ -396,8 +396,7 @@ def system_prompt(existing_tags: Sequence[str] = ()) -> str:
     if not existing_tags:
         return SYSTEM_PROMPT
     return (
-        f"{SYSTEM_PROMPT}\n\nTags already used in this library, most used first by video "
-        "count (alphabetical here):\n"
+        f"{SYSTEM_PROMPT}\n\nTags already used in this library:\n"
         + "; ".join(existing_tags)
         + "\nPrefer one of these, spelled exactly like this, when it fits what the video is "
         "about. Add a new tag only when none of them does."

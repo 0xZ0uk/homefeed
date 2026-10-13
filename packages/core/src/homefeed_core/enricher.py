@@ -331,8 +331,8 @@ def enrich_candidates(
     """Enrich the candidates the next feed will rank (first seen within
     `FEED_CANDIDATE_DAYS`), newest first, then the top-tier and bottom-tier rated videos
     the ranker compares them with. Up-to-date ones are skipped. Topics embedded by
-    another model are re-embedded first, and so are tags. Then, if the enricher has a tagger, those
-    videos and every other rated video are LLM-tagged (`EnrichReport.tags`)."""
+    another model are re-embedded first, and so are tags. Then, if the enricher has a
+    tagger, those videos and every other rated video are LLM-tagged (`EnrichReport.tags`)."""
     enricher = enricher or get_enricher()
     enricher.refresh_topic_embeddings()
     enricher.refresh_tag_embeddings()

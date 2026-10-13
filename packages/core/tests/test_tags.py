@@ -258,7 +258,7 @@ def test_retagging_keeps_manual_tags_and_tombstones(sessions: sessionmaker[Sessi
 # Embedding matches
 
 # Four-dimensional vectors with chosen similarities to "Rust": "rust lang" is 0.95 close
-# (a merge), "Rust game" is 0.8 (the other Rust, a near-miss under the 0.88 threshold).
+# (a merge), "Rust game" is 0.8 (the other Rust, a near-miss under the 0.92 threshold).
 RUST_VECTORS = {
     "Rust": [1.0, 0.0, 0.0, 0.0],
     "rust lang": [0.95, 0.312_249_9, 0.0, 0.0],
