@@ -49,6 +49,7 @@ from homefeed_core import (
     tags,
     videos,
     watch_events,
+    ytdlp_updates,
 )
 from homefeed_core.db import get_session_factory
 from homefeed_core.embeddings import EmbeddingError, EmbeddingProvider, get_embedding_provider
@@ -235,6 +236,15 @@ class SmokeTestRunOut(BaseModel):
     duration_ms: int | None
 
 
+class YtDlpVersionsOut(BaseModel):
+    bundled: str | None = Field(description="The yt-dlp that came with the install")
+    active: str | None = Field(description="The yt-dlp this server runs")
+    pending: str | None = Field(
+        description="A newer downloaded yt-dlp that takes effect on the next restart, if any "
+        "(YTDLP_AUTO_UPDATE)"
+    )
+
+
 class ExtractorStatusOut(BaseModel):
     since: dt.datetime = Field(description="Start of the window")
     hours: int
@@ -245,6 +255,7 @@ class ExtractorStatusOut(BaseModel):
         description="The latest live smoke test run, whenever it was; null if it never ran "
         "(it is opt-in: GATEWAY_SMOKE_TEST_TIME)"
     )
+    ytdlp: YtDlpVersionsOut
 
 
 @app.get("/status/extractors", tags=["status"])
@@ -258,8 +269,9 @@ def get_extractor_status(
     """Extraction health: the Gateway's recorded outcomes (`extractor_events`) of the
     last `hours`, aggregated per operation, the latest failures and the latest live
     smoke test run."""
+    report = extractor_status.extractor_status(session, hours=hours)
     return ExtractorStatusOut.model_validate(
-        extractor_status.extractor_status(session, hours=hours), from_attributes=True
+        {**vars(report), "ytdlp": ytdlp_updates.versions()}, from_attributes=True
     )
 
 

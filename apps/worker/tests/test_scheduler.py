@@ -259,3 +259,35 @@ def test_tag_discovery_job_runs_only_that_source(monkeypatch: pytest.MonkeyPatch
     scheduler.discover_tag_videos()
 
     assert ran == [["tag"]]
+
+
+def test_ytdlp_update_is_not_scheduled_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("YTDLP_AUTO_UPDATE", raising=False)
+    get_settings.cache_clear()
+
+    assert "update_ytdlp" not in jobs_by_id()
+
+
+def test_ytdlp_update_is_scheduled_when_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("YTDLP_AUTO_UPDATE", "true")
+    get_settings.cache_clear()
+    try:
+        job = jobs_by_id()["update_ytdlp"]
+    finally:
+        get_settings.cache_clear()
+
+    assert job.func is scheduler.update_ytdlp
+    assert isinstance(job.trigger, IntervalTrigger)
+    assert job.trigger.interval == timedelta(hours=scheduler.YTDLP_UPDATE_HOURS)
+    assert job.next_run_time is not None  # also once shortly after startup
+
+
+def test_ytdlp_update_job_logs_failures_instead_of_raising(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def failing() -> str:
+        raise scheduler.ytdlp_updates.YtDlpUpdateError("offline")
+
+    monkeypatch.setattr(scheduler.ytdlp_updates, "update", failing)
+
+    scheduler.update_ytdlp()

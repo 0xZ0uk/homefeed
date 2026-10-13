@@ -82,6 +82,13 @@ class Settings(BaseSettings):
     # categories the watch page skips (empty turns skipping off).
     sponsorblock_url: str = "https://sponsor.ajay.app"
     sponsorblock_categories: str = "sponsor,selfpromo,interaction"
+    # A Node-compatible executable for yt-dlp's YouTube challenge solver (it needs a JS
+    # runtime; unset keeps yt-dlp's default, Deno on PATH). The desktop app points it at
+    # Electron, which acts as Node when ELECTRON_RUN_AS_NODE=1 is in the environment.
+    js_runtime: str | None = Field(default=None, validation_alias="HOMEFEED_JS_RUNTIME")
+    # Opt-in yt-dlp self-update (see homefeed_core.ytdlp_updates): the worker downloads
+    # newer releases into DATA_DIR/ytdlp, used from the next restart on.
+    ytdlp_auto_update: bool = False
 
 
 @lru_cache

@@ -2,7 +2,7 @@ import logging
 import signal
 import threading
 from collections.abc import Callable
-from datetime import UTC, datetime, time
+from datetime import UTC, datetime, time, timedelta
 from types import FrameType
 
 from apscheduler.schedulers.blocking import BlockingScheduler
@@ -10,7 +10,15 @@ from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 from apscheduler.util import undefined
 
-from homefeed_core import candidates, enricher, feeds, poller, smoke_test, trainer
+from homefeed_core import (
+    candidates,
+    enricher,
+    feeds,
+    poller,
+    smoke_test,
+    trainer,
+    ytdlp_updates,
+)
 from homefeed_core.config import get_settings
 from homefeed_core.db import get_session_factory
 from homefeed_core.external_sources import ExternalSourcesSource
@@ -32,6 +40,10 @@ EXTERNAL_SOURCES_CHECK_MINUTES = 15
 # How often the worker looks for subscribed tags that are due a YouTube search (once a day
 # each, capped per day; see homefeed_core.tag_discovery).
 TAG_DISCOVERY_CHECK_MINUTES = 60
+# How often the worker looks for a newer yt-dlp when YTDLP_AUTO_UPDATE is on (it also
+# looks shortly after startup).
+YTDLP_UPDATE_HOURS = 24
+YTDLP_UPDATE_STARTUP_DELAY_MINUTES = 2
 
 
 # The feed job polls too; this keeps it and the poll job from polling at the same time.
@@ -128,16 +140,30 @@ def run_gateway_smoke_test() -> None:
         logger.warning("Gateway smoke test failed: %s", report.summary())
 
 
+def update_ytdlp() -> None:
+    """Install a newer yt-dlp release into DATA_DIR/ytdlp if there is one; it takes effect
+    on the next restart (see homefeed_core.ytdlp_updates). Failures are logged, not raised."""
+    try:
+        version = ytdlp_updates.update()
+    except ytdlp_updates.YtDlpUpdateError as error:
+        logger.warning("yt-dlp update failed: %s", error)
+        return
+    if version is not None:
+        logger.info("yt-dlp %s installed; restart Homefeed to use it", version)
+
+
 def build_scheduler(
     poll: Callable[[], None] = poll_subscriptions,
     enrich: Callable[[], None] = enrich_candidates,
     build_feed: Callable[[], None] = build_daily_feed,
     train: Callable[[], None] = train_model,
     smoke: Callable[[], None] = run_gateway_smoke_test,
+    ytdlp_update: Callable[[], None] = update_ytdlp,
     *,
     feed_refresh_time: time | None = None,
     model_training_time: time | None = None,
     gateway_smoke_test_time: time | None = None,
+    ytdlp_auto_update: bool | None = None,
     build_feed_now: bool = False,
 ) -> BlockingScheduler:
     """Create the scheduler with all worker jobs registered.
@@ -146,7 +172,9 @@ def build_scheduler(
     training at `model_training_time` (default `MODEL_TRAINING_TIME`), both in the
     process's local time zone; `build_feed_now` also builds the feed right away. The
     live Gateway smoke test is opt-in: it runs daily at `gateway_smoke_test_time`
-    (default `GATEWAY_SMOKE_TEST_TIME`) and isn't scheduled when neither is set.
+    (default `GATEWAY_SMOKE_TEST_TIME`) and isn't scheduled when neither is set. So is the
+    yt-dlp update check (daily, and once shortly after startup): it needs
+    `ytdlp_auto_update` (default `YTDLP_AUTO_UPDATE`).
     """
     settings = get_settings()
     refresh = feed_refresh_time or settings.feed_refresh_time
@@ -215,6 +243,17 @@ def build_scheduler(
             CronTrigger(hour=smoke_time.hour, minute=smoke_time.minute),  # local time zone
             id="gateway_smoke_test",
             name="Live Gateway smoke test",
+            max_instances=1,
+            coalesce=True,
+            misfire_grace_time=None,
+        )
+    if settings.ytdlp_auto_update if ytdlp_auto_update is None else ytdlp_auto_update:
+        scheduler.add_job(
+            ytdlp_update,
+            IntervalTrigger(hours=YTDLP_UPDATE_HOURS, timezone=UTC),
+            id="update_ytdlp",
+            name="Update yt-dlp",
+            next_run_time=datetime.now(UTC) + timedelta(minutes=YTDLP_UPDATE_STARTUP_DELAY_MINUTES),
             max_instances=1,
             coalesce=True,
             misfire_grace_time=None,
