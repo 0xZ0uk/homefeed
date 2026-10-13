@@ -77,7 +77,7 @@ function PlaylistPage() {
       <BackToPlaylists />
       <PlaylistHeading playlist={detail.playlist} />
       {detail.items.length === 0 ? (
-        <p className="rounded border border-dashed p-6 text-gray-600">
+        <p className="rounded border border-dashed p-6 text-muted-foreground">
           This playlist is empty. Use “Save to playlist” on a video's watch page
           to add it here.
         </p>
@@ -143,22 +143,22 @@ function PlaylistHeading({ playlist }: { playlist: Playlist }) {
                 remove.mutate();
               }
             }}
-            className="text-red-700 underline disabled:opacity-50"
+            className="text-destructive underline disabled:opacity-50"
           >
             Delete playlist
           </button>
         </div>
       </div>
-      <p className="text-sm text-gray-600">
+      <p className="text-sm text-muted-foreground">
         {describeItemCount(playlist.item_count)}
       </p>
       {playlist.description && (
-        <p className="whitespace-pre-line break-words text-gray-800">
+        <p className="whitespace-pre-line break-words text-foreground">
           {playlist.description}
         </p>
       )}
       {remove.isError && (
-        <p role="alert" className="text-sm text-red-600">
+        <p role="alert" className="text-sm text-destructive">
           Couldn't delete the playlist. Try again.
         </p>
       )}
@@ -237,7 +237,7 @@ function EditForm({
         <button
           type="submit"
           disabled={save.isPending}
-          className="rounded bg-black px-3 py-2 font-medium text-white disabled:opacity-50"
+          className="rounded bg-primary px-3 py-2 font-medium text-primary-foreground disabled:opacity-50"
         >
           {save.isPending ? "Saving…" : "Save"}
         </button>
@@ -245,7 +245,7 @@ function EditForm({
           Cancel
         </button>
         {problem && (
-          <p role="alert" className="text-sm text-red-600">
+          <p role="alert" className="text-sm text-destructive">
             {problem}
           </p>
         )}
@@ -300,7 +300,7 @@ function ItemRow({
 
   return (
     <li className="flex items-start gap-4 py-3">
-      <span className="w-6 shrink-0 text-right text-sm text-gray-500 tabular-nums">
+      <span className="w-6 shrink-0 text-right text-sm text-muted-foreground tabular-nums">
         {item.position + 1}
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -314,7 +314,7 @@ function ItemRow({
           </Link>
         </h3>
         {(item.channel_title || duration) && (
-          <p className="flex flex-wrap gap-x-2 text-sm text-gray-600">
+          <p className="flex flex-wrap gap-x-2 text-sm text-muted-foreground">
             {item.channel_title && <span>{item.channel_title}</span>}
             {duration && (
               <span className="tabular-nums">
@@ -325,7 +325,7 @@ function ItemRow({
           </p>
         )}
         {(move.isError || remove.isError) && (
-          <p role="alert" className="text-sm text-red-600">
+          <p role="alert" className="text-sm text-destructive">
             {remove.isError
               ? "Couldn't remove that video. Try again."
               : "Couldn't move that video. Try again."}
@@ -356,7 +356,7 @@ function ItemRow({
           disabled={busy}
           onClick={() => remove.mutate()}
           aria-label={`Remove ${title} from the playlist`}
-          className="text-red-700 underline disabled:opacity-50"
+          className="text-destructive underline disabled:opacity-50"
         >
           Remove
         </button>

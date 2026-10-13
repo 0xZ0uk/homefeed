@@ -195,7 +195,7 @@ function YourRating({
         </button>
       )}
       {error && (
-        <p role="alert" className="text-red-700">
+        <p role="alert" className="text-destructive">
           {error}
         </p>
       )}

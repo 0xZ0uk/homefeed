@@ -133,7 +133,7 @@ export function VideoPlayer({
       />
       <ResumeNotice startAt={initialStartAt} videoRef={videoRef} />
       {error && (
-        <p role="alert" className="text-red-700">
+        <p role="alert" className="text-destructive">
           {error}{" "}
           <button
             type="button"

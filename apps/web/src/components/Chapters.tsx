@@ -43,9 +43,9 @@ export function Chapters({ chapters }: { chapters: readonly Chapter[] }) {
               onClick={() => {
                 if (media) media.currentTime = chapter.start_seconds;
               }}
-              className="flex w-full gap-3 rounded px-2 py-1 text-left hover:bg-gray-100 disabled:cursor-not-allowed aria-[current=true]:bg-gray-100 aria-[current=true]:font-semibold"
+              className="flex w-full gap-3 rounded px-2 py-1 text-left hover:bg-accent disabled:cursor-not-allowed aria-[current=true]:bg-accent aria-[current=true]:font-semibold"
             >
-              <span className="w-16 shrink-0 tabular-nums text-gray-600">
+              <span className="w-16 shrink-0 tabular-nums text-muted-foreground">
                 {formatDuration(chapter.start_seconds)}
               </span>
               <span>{chapter.title || `Chapter ${index + 1}`}</span>

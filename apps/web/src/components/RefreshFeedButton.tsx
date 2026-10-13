@@ -1,4 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { RefreshCw } from "lucide-react";
+
+import { Button } from "#/components/ui/button";
 
 import {
   feedHistoryQuery,
@@ -30,17 +33,16 @@ export function RefreshFeedButton({
 
   return (
     <div className="flex items-center gap-3">
-      <button
-        type="button"
-        onClick={() => refresh.mutate()}
-        disabled={refresh.isPending}
-        className="rounded bg-black px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50"
-      >
+      <Button onClick={() => refresh.mutate()} disabled={refresh.isPending}>
+        <RefreshCw
+          data-icon="inline-start"
+          className={refresh.isPending ? "animate-spin" : undefined}
+        />
         {refresh.isPending ? "Refreshing…" : label}
-      </button>
+      </Button>
       <p role="status" className="text-sm">
         {refresh.isError && (
-          <span className="text-red-600">
+          <span className="text-destructive">
             Couldn't refresh the feed. Try again later.
           </span>
         )}

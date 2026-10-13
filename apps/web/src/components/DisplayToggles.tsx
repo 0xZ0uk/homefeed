@@ -36,17 +36,18 @@ export function DisplayToggles() {
   });
 
   return (
-    <fieldset className="flex flex-wrap items-center gap-4 text-sm">
+    <fieldset className="flex flex-wrap items-center gap-4 font-mono text-[0.7rem] tracking-[0.15em] text-muted-foreground uppercase">
       <legend className="sr-only">Display</legend>
       {TOGGLES.map(({ key, label }) => {
         const disabled = key === "thumbnails" && prefs.textOnly;
         return (
           <label
             key={key}
-            className="flex items-center gap-1.5 has-disabled:text-gray-400"
+            className="flex cursor-pointer items-center gap-1.5 hover:text-foreground has-checked:text-foreground has-disabled:cursor-default has-disabled:text-muted-foreground/50"
           >
             <input
               type="checkbox"
+              className="size-3.5 accent-brand"
               checked={prefs[key] && !disabled}
               disabled={disabled}
               onChange={(event) =>

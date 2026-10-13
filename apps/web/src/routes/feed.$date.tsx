@@ -48,7 +48,7 @@ function PastFeed() {
       {feed ? (
         <FeedList feed={feed} display={display} />
       ) : (
-        <p className="text-gray-600">
+        <p className="text-muted-foreground">
           No feed was built on this day.{" "}
           <Link to="/" className="underline">
             Go to today's feed

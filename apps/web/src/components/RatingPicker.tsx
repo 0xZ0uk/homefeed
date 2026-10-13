@@ -28,7 +28,7 @@ interface RatingPickerProps {
 }
 
 const BUTTON =
-  "min-w-12 rounded border border-gray-400 px-3 py-2 font-semibold aria-pressed:border-gray-900 aria-pressed:bg-gray-900 aria-pressed:text-white disabled:opacity-60";
+  "min-w-12 rounded border border-input px-3 py-2 font-semibold aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground disabled:opacity-60";
 
 /**
  * Tier-list rating in one tap: S/A/B/C/D/F saves the plain tier right away.
@@ -80,7 +80,7 @@ export function RatingPicker({
   return (
     <section
       aria-labelledby={titleId}
-      className="flex flex-col gap-3 rounded border border-gray-300 p-4"
+      className="flex flex-col gap-3 rounded border border-input p-4"
     >
       <h3 id={titleId} className="font-semibold">
         {title}
@@ -153,7 +153,7 @@ export function RatingPicker({
             {cancel.label}
           </button>
         )}
-        <p aria-live="polite" className="text-sm text-gray-600">
+        <p aria-live="polite" className="text-sm text-muted-foreground">
           {error ??
             (tier ? `Saved ${current ?? tier}. Add a + or - if you like.` : "")}
         </p>

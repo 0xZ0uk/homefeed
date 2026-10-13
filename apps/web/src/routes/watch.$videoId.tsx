@@ -88,13 +88,16 @@ function Watch() {
       <SponsorSkip videoId={video.id} />
       <article className="flex flex-col gap-3">
         <h2 className="text-2xl font-semibold">{video.title}</h2>
-        <p className="text-gray-700">
+        <p className="text-foreground">
           {video.channel_title}
           {video.channel_handle && (
-            <span className="text-gray-500"> {video.channel_handle}</span>
+            <span className="text-muted-foreground">
+              {" "}
+              {video.channel_handle}
+            </span>
           )}
           {video.duration_seconds != null && (
-            <span className="text-gray-500">
+            <span className="text-muted-foreground">
               {" · "}
               {formatDuration(video.duration_seconds)}
             </span>
@@ -103,12 +106,12 @@ function Watch() {
         <WatchQueueControls videoId={video.id} title={video.title} />
         <SaveToPlaylist videoId={video.id} />
         {video.is_stale && (
-          <p className="text-sm text-gray-500">
+          <p className="text-sm text-muted-foreground">
             YouTube couldn't be reached; showing saved details.
           </p>
         )}
         {video.description && (
-          <p className="whitespace-pre-line break-words text-gray-800">
+          <p className="whitespace-pre-line break-words text-foreground">
             {video.description}
           </p>
         )}

@@ -59,7 +59,7 @@ function Search() {
           <Results params={params} />
         </>
       ) : (
-        <p className="text-gray-600">
+        <p className="text-muted-foreground">
           Search for videos on YouTube. Save a search to have its newest results
           considered for your daily feed.
         </p>
@@ -98,7 +98,7 @@ function SearchForm({ params }: { params: SearchParams }) {
         />
         <button
           type="submit"
-          className="rounded bg-black px-3 py-2 font-medium text-white"
+          className="rounded bg-primary px-3 py-2 font-medium text-primary-foreground"
         >
           Search
         </button>
@@ -149,7 +149,7 @@ function FilterSelect<T extends string>({
 }) {
   return (
     <div className="flex items-center gap-2">
-      <label htmlFor={id} className="text-gray-700">
+      <label htmlFor={id} className="text-foreground">
         {label}
       </label>
       <select
@@ -191,7 +191,7 @@ function SaveSearch({ params }: { params: SearchParams }) {
         <p className="min-w-0 flex-1">
           <span className="font-medium">“{params.q}”</span>
           {filters && (
-            <span className="text-sm text-gray-600"> · {filters}</span>
+            <span className="text-sm text-muted-foreground"> · {filters}</span>
           )}
         </p>
         <FilterSelect
@@ -212,15 +212,15 @@ function SaveSearch({ params }: { params: SearchParams }) {
       </div>
       <p role="status" className="min-h-5 text-sm">
         {mutation.isError && (
-          <span className="text-red-600">
+          <span className="text-destructive">
             Couldn't save the search. Try again later.
           </span>
         )}
         {result?.ok === false && (
-          <span className="text-red-600">{result.message}</span>
+          <span className="text-destructive">{result.message}</span>
         )}
         {result?.ok === true && (
-          <span className="text-gray-700">
+          <span className="text-foreground">
             {result.created
               ? "Saved. Its results will be considered for your feed. "
               : "This search is already saved. "}
@@ -244,14 +244,14 @@ function Results({ params }: { params: SearchParams }) {
 
   if (!outcome.ok) {
     return (
-      <p role="alert" className="text-red-600">
+      <p role="alert" className="text-destructive">
         {outcome.message}
       </p>
     );
   }
   if (outcome.results.length === 0) {
     return (
-      <p className="text-gray-600">
+      <p className="text-muted-foreground">
         No videos found. Try fewer words or looser filters.
       </p>
     );
@@ -288,7 +288,7 @@ function ResultRow({
           params={params}
           tabIndex={-1}
           aria-hidden="true"
-          className="relative aspect-video w-40 shrink-0 overflow-hidden rounded bg-gray-200"
+          className="relative aspect-video w-40 shrink-0 overflow-hidden rounded bg-muted"
         >
           {result.thumbnail_url && (
             <img
@@ -315,7 +315,7 @@ function ResultRow({
             {result.title}
           </Link>
         </h3>
-        <p className="flex flex-wrap gap-x-2 text-sm text-gray-600">
+        <p className="flex flex-wrap gap-x-2 text-sm text-muted-foreground">
           <span>{result.channel_title}</span>
           {duration && !thumbnails && (
             <span className="tabular-nums">· {duration}</span>
@@ -328,11 +328,11 @@ function ResultRow({
           )}
         </p>
         {result.description && (
-          <p className="line-clamp-2 text-sm text-gray-500">
+          <p className="line-clamp-2 text-sm text-muted-foreground">
             {result.description}
           </p>
         )}
-        <p className="text-sm text-gray-500">
+        <p className="text-sm text-muted-foreground">
           <QueueButton videoId={result.id} title={result.title} />
         </p>
       </div>

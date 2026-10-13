@@ -40,7 +40,7 @@ export function FeedList({
 
   if (feed.items.length === 0) {
     return (
-      <p className="text-gray-600">
+      <p className="text-muted-foreground">
         This feed is empty: there were no new videos to pick from. Subscribe to
         more channels on the curation page, then refresh.
       </p>
@@ -57,13 +57,15 @@ export function FeedList({
         className="text-sm focus:outline-none"
       >
         {status && (
-          <span className={status.ok ? "text-gray-600" : "text-red-600"}>
+          <span
+            className={status.ok ? "text-muted-foreground" : "text-destructive"}
+          >
             {status.message}
           </span>
         )}
       </p>
       {items.length === 0 ? (
-        <p className="text-gray-600">
+        <p className="text-muted-foreground">
           You've dismissed everything in this feed. Refresh it for new picks;
           dismissed videos won't come back.
         </p>
@@ -93,7 +95,7 @@ type DismissStatus = { ok: boolean; message: string };
  * Both outcomes are announced in a status message that takes focus, since the
  * item (and the focused menu in it) is gone.
  */
-function useDismiss(
+export function useDismiss(
   feed: Feed,
   statusRef: RefObject<HTMLParagraphElement | null>,
 ) {
@@ -168,7 +170,7 @@ function FeedItemRow({
           params={params}
           tabIndex={-1}
           aria-hidden="true"
-          className="relative aspect-video w-40 shrink-0 overflow-hidden rounded bg-gray-200"
+          className="relative aspect-video w-40 shrink-0 overflow-hidden rounded bg-muted"
         >
           {item.thumbnail_url && (
             <img
@@ -195,7 +197,7 @@ function FeedItemRow({
             {item.title}
           </Link>
         </h3>
-        <p className="flex flex-wrap gap-x-2 text-sm text-gray-600">
+        <p className="flex flex-wrap gap-x-2 text-sm text-muted-foreground">
           <span>{item.channel_title}</span>
           {duration && !thumbnails && (
             <span className="tabular-nums">· {duration}</span>
@@ -210,7 +212,7 @@ function FeedItemRow({
           )}
           {views && <span>· {views}</span>}
         </p>
-        <div className="flex flex-wrap items-center gap-2 text-sm text-gray-500">
+        <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
           {item.is_pinned && <Badge>Pinned</Badge>}
           {item.is_exploration && <Badge>Exploring</Badge>}
           {item.dismissed_at && (
@@ -234,7 +236,7 @@ function FeedItemRow({
 
 function Badge({ children }: { children: string }) {
   return (
-    <span className="rounded border px-1.5 text-xs font-medium text-gray-700">
+    <span className="rounded border px-1.5 text-xs font-medium text-foreground">
       {children}
     </span>
   );

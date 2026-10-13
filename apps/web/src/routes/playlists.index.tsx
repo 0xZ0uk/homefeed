@@ -34,7 +34,7 @@ function Playlists() {
       <h2 className="text-xl font-semibold">Playlists</h2>
       <NewPlaylistForm />
       {playlists.length === 0 ? (
-        <p className="rounded border border-dashed p-6 text-gray-600">
+        <p className="rounded border border-dashed p-6 text-muted-foreground">
           No playlists yet. Create one above, then add videos to it from their
           watch pages.
         </p>
@@ -49,7 +49,7 @@ function Playlists() {
               >
                 {playlist.name}
               </Link>
-              <p className="text-sm text-gray-600">
+              <p className="text-sm text-muted-foreground">
                 {describeItemCount(playlist.item_count)}
                 {playlist.description && <> · {playlist.description}</>}
               </p>
@@ -112,7 +112,7 @@ function NewPlaylistForm() {
       <div className="flex flex-col gap-1">
         <label htmlFor="playlist-description" className="text-sm font-medium">
           Description{" "}
-          <span className="font-normal text-gray-500">(optional)</span>
+          <span className="font-normal text-muted-foreground">(optional)</span>
         </label>
         <textarea
           id="playlist-description"
@@ -127,12 +127,12 @@ function NewPlaylistForm() {
         <button
           type="submit"
           disabled={mutation.isPending}
-          className="rounded bg-black px-3 py-2 font-medium text-white disabled:opacity-50"
+          className="rounded bg-primary px-3 py-2 font-medium text-primary-foreground disabled:opacity-50"
         >
           {mutation.isPending ? "Creating…" : "Create playlist"}
         </button>
         {problem && (
-          <p role="alert" className="text-sm text-red-600">
+          <p role="alert" className="text-sm text-destructive">
             {problem}
           </p>
         )}

@@ -12,9 +12,15 @@ const video = WOODWORKING.videos[1];
 
 test("watch a video and rate it", async ({ page, request }) => {
   await open(page, "/");
-  await feedItem(page, video.title)
-    .getByRole("link", { name: video.title })
-    .click();
+  // On the home shelf, the first click pulls a tape out; the second watches it.
+  const link = feedItem(page, video.title).getByRole("link", {
+    name: video.title,
+  });
+  await link.click();
+  await expect(
+    page.getByRole("heading", { name: video.title, level: 3 }),
+  ).toBeVisible();
+  await link.click();
 
   await expect(page).toHaveURL(`/watch/${video.id}`);
   await expect(page.getByRole("heading", { name: video.title })).toBeVisible();

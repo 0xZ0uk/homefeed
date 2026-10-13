@@ -27,7 +27,7 @@ export function Comments({ videoId }: { videoId: string }) {
     body = <p role="status">Loading comments…</p>;
   } else if (comments.isError) {
     body = (
-      <p role="alert" className="text-red-700">
+      <p role="alert" className="text-destructive">
         Couldn't load comments
         {comments.error.message ? `: ${comments.error.message}` : ""}.{" "}
         <button
@@ -40,7 +40,11 @@ export function Comments({ videoId }: { videoId: string }) {
       </p>
     );
   } else if (comments.data.length === 0) {
-    body = <p className="text-gray-600">No comments, or they're turned off.</p>;
+    body = (
+      <p className="text-muted-foreground">
+        No comments, or they're turned off.
+      </p>
+    );
   } else {
     body = (
       <ol className="flex flex-col divide-y" aria-label="Top comments">
@@ -72,17 +76,20 @@ function CommentItem({ comment }: { comment: Comment }) {
     <li className="flex flex-col gap-1 py-3">
       <p className="text-sm">
         {comment.is_pinned && (
-          <span className="mr-2 text-gray-600">Pinned</span>
+          <span className="mr-2 text-muted-foreground">Pinned</span>
         )}
         <strong className="font-semibold">{comment.author || "Unknown"}</strong>
         {comment.author_is_uploader && (
-          <span className="ml-2 rounded bg-gray-200 px-1 text-xs">Creator</span>
+          <span className="ml-2 rounded bg-muted px-1 text-xs">Creator</span>
         )}
         {details.length > 0 && (
-          <span className="text-gray-600"> · {details.join(" · ")}</span>
+          <span className="text-muted-foreground">
+            {" "}
+            · {details.join(" · ")}
+          </span>
         )}
       </p>
-      <p className="whitespace-pre-line break-words text-gray-800">
+      <p className="whitespace-pre-line break-words text-foreground">
         {comment.text}
       </p>
     </li>

@@ -60,14 +60,14 @@ function Login() {
           />
         </label>
         {error && (
-          <p id="login-error" role="alert" className="text-red-600">
+          <p id="login-error" role="alert" className="text-destructive">
             Wrong password. Try again.
           </p>
         )}
         {redirect && <input type="hidden" name="redirect" value={redirect} />}
         <button
           type="submit"
-          className="rounded bg-black px-3 py-2 font-medium text-white"
+          className="rounded bg-primary px-3 py-2 font-medium text-primary-foreground"
         >
           Log in
         </button>

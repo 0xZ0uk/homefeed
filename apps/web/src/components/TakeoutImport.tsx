@@ -25,7 +25,7 @@ export function TakeoutImport() {
       <h3 id="takeout-heading" className="text-lg font-semibold">
         Import watch history
       </h3>
-      <p className="text-gray-600">
+      <p className="text-muted-foreground">
         Upload the YouTube watch history from Google Takeout (
         <code>watch-history.json</code> or <code>watch-history.html</code>). Its
         channels and your most recently watched videos are added as candidates,
@@ -74,7 +74,7 @@ export function TakeoutImport() {
           <button
             type="submit"
             disabled={mutation.isPending}
-            className="rounded bg-black px-3 py-2 font-medium text-white disabled:opacity-50"
+            className="rounded bg-primary px-3 py-2 font-medium text-primary-foreground disabled:opacity-50"
           >
             {mutation.isPending ? "Importing…" : "Import"}
           </button>
@@ -82,12 +82,12 @@ export function TakeoutImport() {
       </form>
       <div id="takeout-status" role="status" className="min-h-6">
         {mutation.isError && (
-          <p className="text-red-600">
+          <p className="text-destructive">
             Couldn't import that file. Try again later.
           </p>
         )}
         {result?.ok === false && (
-          <p className="text-red-600">{result.message}</p>
+          <p className="text-destructive">{result.message}</p>
         )}
         {result?.ok === true && (
           <ul className="flex flex-col gap-1">

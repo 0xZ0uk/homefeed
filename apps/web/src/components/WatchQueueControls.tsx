@@ -23,7 +23,7 @@ export function WatchQueueControls({
     <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1 text-sm">
       <QueueButton videoId={videoId} title={title} />
       {next && (
-        <p className="min-w-0 text-gray-600">
+        <p className="min-w-0 text-muted-foreground">
           Next in your{" "}
           <Link to="/queue" className="underline">
             queue
@@ -32,7 +32,7 @@ export function WatchQueueControls({
           <Link
             to="/watch/$videoId"
             params={{ videoId: next.video_id }}
-            className="font-medium text-gray-900 underline"
+            className="font-medium text-foreground underline"
           >
             {next.title ?? next.video_id}
           </Link>

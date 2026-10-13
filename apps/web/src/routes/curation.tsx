@@ -75,7 +75,7 @@ function Curation() {
             to="/curation"
             search={{ tab: t.id }}
             aria-current={t.id === tab ? "page" : undefined}
-            className="-mb-px border-b-2 border-transparent px-3 py-2 aria-[current=page]:border-black aria-[current=page]:font-medium"
+            className="-mb-px border-b-2 border-transparent px-3 py-2 aria-[current=page]:border-foreground aria-[current=page]:font-medium"
           >
             {t.label}
           </Link>

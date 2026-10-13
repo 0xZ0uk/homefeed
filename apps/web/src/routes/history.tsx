@@ -72,7 +72,7 @@ function HistorySearch({ query }: { query: string }) {
       />
       <button
         type="submit"
-        className="rounded bg-black px-3 py-2 font-medium text-white"
+        className="rounded bg-primary px-3 py-2 font-medium text-primary-foreground"
       >
         Search
       </button>
@@ -87,14 +87,14 @@ function Entries({ params }: { params: HistoryParams }) {
 
   if (!outcome.ok) {
     return (
-      <p role="alert" className="text-red-600">
+      <p role="alert" className="text-destructive">
         {outcome.message}
       </p>
     );
   }
   if (outcome.entries.length === 0) {
     return (
-      <p className="text-gray-600">
+      <p className="text-muted-foreground">
         {params.q
           ? "Nothing you've watched matches. Try fewer words."
           : page > 1
@@ -158,7 +158,7 @@ function EntryRow({
           params={params}
           tabIndex={-1}
           aria-hidden="true"
-          className="relative aspect-video w-40 shrink-0 overflow-hidden rounded bg-gray-200"
+          className="relative aspect-video w-40 shrink-0 overflow-hidden rounded bg-muted"
         >
           {entry.thumbnail_url && (
             <img
@@ -175,7 +175,7 @@ function EntryRow({
           )}
           {fraction !== null && (
             <span
-              className="absolute bottom-0 left-0 h-1 bg-red-600"
+              className="absolute bottom-0 left-0 h-1 bg-brand"
               style={{ width: `${fraction * 100}%` }}
             />
           )}
@@ -191,14 +191,14 @@ function EntryRow({
             {entry.title ?? `Video ${entry.video_id}`}
           </Link>
         </h3>
-        <p className="flex flex-wrap gap-x-2 text-sm text-gray-600">
+        <p className="flex flex-wrap gap-x-2 text-sm text-muted-foreground">
           {entry.channel_title && <span>{entry.channel_title}</span>}
           {duration && !thumbnails && (
             <span className="tabular-nums">· {duration}</span>
           )}
           {entry.grade && <span>· Rated {entry.grade}</span>}
         </p>
-        <p className="flex flex-wrap gap-x-2 text-sm text-gray-500">
+        <p className="flex flex-wrap gap-x-2 text-sm text-muted-foreground">
           <span>
             Watched{" "}
             <time dateTime={entry.last_watched_at}>

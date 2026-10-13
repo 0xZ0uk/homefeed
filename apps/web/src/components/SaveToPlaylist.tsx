@@ -36,13 +36,15 @@ function PlaylistChoices({ videoId }: { videoId: string }) {
   return (
     <div className="mt-2 flex flex-col gap-3 rounded border p-3">
       {query.isPending ? (
-        <p className="text-gray-600">Loading playlists…</p>
+        <p className="text-muted-foreground">Loading playlists…</p>
       ) : query.isError ? (
-        <p role="alert" className="text-red-600">
+        <p role="alert" className="text-destructive">
           Couldn't load your playlists. Try again later.
         </p>
       ) : query.data.length === 0 ? (
-        <p className="text-gray-600">No playlists yet. Create one below.</p>
+        <p className="text-muted-foreground">
+          No playlists yet. Create one below.
+        </p>
       ) : (
         <ul className="flex flex-col gap-1" aria-label="Playlists">
           {query.data.map((playlist) => (
@@ -94,7 +96,7 @@ function PlaylistChoice({
         <span className="break-words">{playlist.name}</span>
       </label>
       {toggle.isError && (
-        <p role="alert" className="text-red-600">
+        <p role="alert" className="text-destructive">
           Couldn't update “{playlist.name}”. Try again.
         </p>
       )}
@@ -154,13 +156,13 @@ function NewPlaylistWithVideo({ videoId }: { videoId: string }) {
         <button
           type="submit"
           disabled={create.isPending}
-          className="rounded bg-black px-2 py-1 font-medium text-white disabled:opacity-50"
+          className="rounded bg-primary px-2 py-1 font-medium text-primary-foreground disabled:opacity-50"
         >
           {create.isPending ? "Creating…" : "Create and add"}
         </button>
       </div>
       {problem && (
-        <p role="alert" className="text-red-600">
+        <p role="alert" className="text-destructive">
           {problem}
         </p>
       )}

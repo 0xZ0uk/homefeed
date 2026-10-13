@@ -50,7 +50,7 @@ export function DismissMenu({
   }
 
   const choiceClass =
-    "w-full rounded px-2 py-1 text-left hover:bg-gray-100 focus-visible:outline-2 focus-visible:outline-blue-600";
+    "w-full rounded px-2 py-1 text-left hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring";
 
   return (
     <div ref={rootRef} className="relative shrink-0">
@@ -61,7 +61,7 @@ export function DismissMenu({
         aria-controls={panelId}
         disabled={disabled}
         onClick={() => setOpen((value) => !value)}
-        className="rounded px-2 py-1 text-sm text-gray-600 hover:bg-gray-100 hover:text-gray-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50"
+        className="rounded px-2 py-1 text-sm text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
       >
         Dismiss<span className="sr-only"> {title}</span>
       </button>
@@ -69,7 +69,7 @@ export function DismissMenu({
         id={panelId}
         aria-labelledby={headingId}
         hidden={!open}
-        className="absolute top-full right-0 z-10 mt-1 w-48 rounded border bg-white p-2 text-sm text-gray-800 shadow-lg"
+        className="absolute top-full right-0 z-10 mt-1 w-48 rounded border bg-popover p-2 text-sm text-foreground shadow-lg"
       >
         <h4 id={headingId} className="mb-1 px-2 text-xs font-semibold">
           Why dismiss it?
@@ -89,7 +89,7 @@ export function DismissMenu({
           <li className="mt-1 border-t pt-1">
             <button
               type="button"
-              className={`${choiceClass} text-gray-600`}
+              className={`${choiceClass} text-muted-foreground`}
               onClick={() => choose(null)}
             >
               No reason
