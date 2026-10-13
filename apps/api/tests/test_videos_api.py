@@ -13,6 +13,7 @@ from homefeed_core.db import get_session_factory
 from homefeed_core.gateway import ByteRange, ExtractionError, MediaUrlExpiredError
 from homefeed_core.gateway.fake import FakeGateway, make_channel, make_format, make_video
 from homefeed_core.playback import Playback
+from homefeed_core.tags import ProposedTag, set_llm_tags
 from homefeed_core.videos import get_stored_video
 
 VIDEO = "aaaaaaaaaaa"
@@ -86,10 +87,32 @@ def test_get_video_returns_and_stores_metadata(client: TestClient) -> None:
     )
     assert body["duration_seconds"] == 600
     assert body["published_at"] == "2026-01-01T00:00:00.000Z"
+    assert body["tags"] == []
     assert body["is_stale"] is False
     with get_session_factory()() as session:
         stored = get_stored_video(session, VIDEO)
     assert stored is not None and stored.title == "Planing"
+
+
+def test_get_video_returns_its_tags(client: TestClient, gateway: FakeGateway) -> None:
+    client.get(f"/videos/{VIDEO}")
+    with get_session_factory().begin() as session:
+        proposals = [ProposedTag("hand tools", 0.6), ProposedTag("Woodworking", 0.9)]
+        set_llm_tags(session, VIDEO, proposals, prompt_version=2)
+    expected = [
+        {"slug": "woodworking", "label": "Woodworking", "source": "llm", "confidence": 0.9},
+        {"slug": "hand-tools", "label": "hand tools", "source": "llm", "confidence": 0.6},
+    ]
+
+    assert client.get(f"/videos/{VIDEO}").json()["tags"] == expected
+
+    # The stored copy has them too.
+    fresh = Playback(gateway)
+    app.dependency_overrides[get_playback] = lambda: fresh
+    gateway.fail("get_video", VIDEO, ExtractionError("network down"))
+    body = client.get(f"/videos/{VIDEO}").json()
+    assert body["is_stale"] is True
+    assert body["tags"] == expected
 
 
 def test_get_video_falls_back_to_the_stored_copy(client: TestClient, gateway: FakeGateway) -> None:

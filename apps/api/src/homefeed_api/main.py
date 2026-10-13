@@ -42,6 +42,7 @@ from homefeed_core import (
     saved_searches,
     scores,
     sponsorblock,
+    tags,
     videos,
     watch_events,
 )
@@ -1283,6 +1284,15 @@ class ChapterOut(BaseModel):
     end_seconds: float
 
 
+class VideoTagOut(BaseModel):
+    slug: str = Field(description="The tag's unique key, e.g. `dovetail-joints`")
+    label: str = Field(description="How the tag is shown, e.g. `dovetail joints`")
+    source: tags.TagSource = Field(
+        description="`llm` when proposed by the LLM tagger, `manual` when added by hand"
+    )
+    confidence: float = Field(ge=0, le=1, description="How sure the tagger is; 1 for manual")
+
+
 class VideoOut(BaseModel):
     id: str
     title: str
@@ -1295,6 +1305,9 @@ class VideoOut(BaseModel):
     thumbnail_url: str | None
     live_status: str | None
     chapters: list[ChapterOut]
+    tags: list[VideoTagOut] = Field(
+        description="Specific tags (e.g. `rust`), most confident first; empty until tagged"
+    )
     is_stale: bool = Field(
         description="True when YouTube couldn't be reached and this is the stored copy"
     )
@@ -1314,10 +1327,15 @@ def _gateway_http_error(error: GatewayError) -> HTTPException:
 
 @app.get("/videos/{video_id}", tags=["videos"], responses=VIDEO_ERRORS)
 def get_video(video_id: VideoId, session: SessionDep, player: PlaybackDep) -> VideoOut:
-    """A video's metadata (title, channel, description, ...), stored in `videos`.
+    """A video's metadata (title, channel, description, ...), stored in `videos`, and
+    its tags.
 
     When YouTube can't be reached, the stored copy is returned with `is_stale`.
     """
+    video_tags = [
+        VideoTagOut.model_validate(vars(tag))
+        for tag in tags.get_video_tags(session, [video_id]).get(video_id, [])
+    ]
     try:
         video = player.video(video_id)
     except UnavailableError as error:
@@ -1326,7 +1344,9 @@ def get_video(video_id: VideoId, session: SessionDep, player: PlaybackDep) -> Vi
         stored = videos.get_stored_video(session, video_id)
         if stored is None:
             raise _gateway_http_error(error) from error
-        return VideoOut.model_validate({**vars(stored), "chapters": [], "is_stale": True})
+        return VideoOut.model_validate(
+            {**vars(stored), "chapters": [], "tags": video_tags, "is_stale": True}
+        )
     videos.store_video(session, video)
     return VideoOut(
         id=video.id,
@@ -1342,6 +1362,7 @@ def get_video(video_id: VideoId, session: SessionDep, player: PlaybackDep) -> Vi
         thumbnail_url=video.thumbnail_url,
         live_status=video.live_status,
         chapters=[ChapterOut.model_validate(vars(chapter)) for chapter in video.chapters],
+        tags=video_tags,
         is_stale=False,
     )
 
