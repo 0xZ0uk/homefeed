@@ -18,6 +18,7 @@ import { Route as LogoutRouteImport } from './routes/logout'
 import { Route as ModelsRouteImport } from './routes/models'
 import { Route as SearchRouteImport } from './routes/search'
 import { Route as SettingsRouteImport } from './routes/settings'
+import { Route as StatusRouteImport } from './routes/status'
 import { Route as WatchEventsRouteImport } from './routes/watch-events'
 import { Route as FeedDateRouteImport } from './routes/feed.$date'
 import { Route as WatchVideoIdRouteImport } from './routes/watch.$videoId'
@@ -69,6 +70,11 @@ const SettingsRoute = SettingsRouteImport.update({
   path: '/settings',
   getParentRoute: () => rootRouteImport,
 } as any)
+const StatusRoute = StatusRouteImport.update({
+  id: '/status',
+  path: '/status',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const WatchEventsRoute = WatchEventsRouteImport.update({
   id: '/watch-events',
   path: '/watch-events',
@@ -106,6 +112,7 @@ export interface FileRoutesByFullPath {
   '/models': typeof ModelsRoute
   '/search': typeof SearchRoute
   '/settings': typeof SettingsRoute
+  '/status': typeof StatusRoute
   '/watch-events': typeof WatchEventsRoute
   '/feed/$date': typeof FeedDateRoute
   '/watch/$videoId': typeof WatchVideoIdRoute
@@ -122,6 +129,7 @@ export interface FileRoutesByTo {
   '/models': typeof ModelsRoute
   '/search': typeof SearchRoute
   '/settings': typeof SettingsRoute
+  '/status': typeof StatusRoute
   '/watch-events': typeof WatchEventsRoute
   '/feed/$date': typeof FeedDateRoute
   '/watch/$videoId': typeof WatchVideoIdRoute
@@ -139,6 +147,7 @@ export interface FileRoutesById {
   '/models': typeof ModelsRoute
   '/search': typeof SearchRoute
   '/settings': typeof SettingsRoute
+  '/status': typeof StatusRoute
   '/watch-events': typeof WatchEventsRoute
   '/feed/$date': typeof FeedDateRoute
   '/watch/$videoId': typeof WatchVideoIdRoute
@@ -157,6 +166,7 @@ export interface FileRouteTypes {
     | '/models'
     | '/search'
     | '/settings'
+    | '/status'
     | '/watch-events'
     | '/feed/$date'
     | '/watch/$videoId'
@@ -173,6 +183,7 @@ export interface FileRouteTypes {
     | '/models'
     | '/search'
     | '/settings'
+    | '/status'
     | '/watch-events'
     | '/feed/$date'
     | '/watch/$videoId'
@@ -189,6 +200,7 @@ export interface FileRouteTypes {
     | '/models'
     | '/search'
     | '/settings'
+    | '/status'
     | '/watch-events'
     | '/feed/$date'
     | '/watch/$videoId'
@@ -206,6 +218,7 @@ export interface RootRouteChildren {
   ModelsRoute: typeof ModelsRoute
   SearchRoute: typeof SearchRoute
   SettingsRoute: typeof SettingsRoute
+  StatusRoute: typeof StatusRoute
   WatchEventsRoute: typeof WatchEventsRoute
   FeedDateRoute: typeof FeedDateRoute
   WatchVideoIdRoute: typeof WatchVideoIdRoute
@@ -278,6 +291,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/status': {
+      id: '/status'
+      path: '/status'
+      fullPath: '/status'
+      preLoaderRoute: typeof StatusRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/watch-events': {
       id: '/watch-events'
       path: '/watch-events'
@@ -326,6 +346,7 @@ const rootRouteChildren: RootRouteChildren = {
   ModelsRoute: ModelsRoute,
   SearchRoute: SearchRoute,
   SettingsRoute: SettingsRoute,
+  StatusRoute: StatusRoute,
   WatchEventsRoute: WatchEventsRoute,
   FeedDateRoute: FeedDateRoute,
   WatchVideoIdRoute: WatchVideoIdRoute,

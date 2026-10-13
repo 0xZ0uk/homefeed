@@ -26,6 +26,7 @@ from homefeed_core import (
     channel_graph,
     curation,
     external_sources,
+    extractor_status,
     feeds,
     importer,
     insights,
@@ -142,6 +143,77 @@ class Health(BaseModel):
 @app.get("/health")
 def health() -> Health:
     return Health(status="ok")
+
+
+ExtractorHealth = Literal["ok", "degraded", "failing", "unknown"]
+
+
+class OperationStatusOut(BaseModel):
+    operation: str = Field(description='Gateway operation, e.g. "get_video" or "search"')
+    health: ExtractorHealth = Field(
+        description="failing: its latest events all failed in a way that points at the "
+        "extractor; degraded: some such failures; ok: none (a removed video or an "
+        "unsupported URL doesn't count)"
+    )
+    total: int
+    successes: int
+    failures: int = Field(description="All failures, including ones about the target")
+    breakage_failures: int = Field(description="Failures that point at the extractor")
+    success_rate: float | None = Field(description="successes / total")
+    avg_duration_ms: int | None
+    last_at: dt.datetime
+    last_success_at: dt.datetime | None
+    last_failure_at: dt.datetime | None
+    last_error_kind: str | None = Field(description="Kind of the latest failure in the window")
+    last_error: str | None
+
+
+class FailedEventOut(BaseModel):
+    id: int
+    operation: str
+    target: str | None = Field(description="The video id, channel id, URL or query asked for")
+    error_kind: str | None
+    error: str | None
+    attempts: int
+    at: dt.datetime
+    breakage: bool = Field(
+        description="Whether the failure points at the extractor rather than the target"
+    )
+
+
+class SmokeTestRunOut(BaseModel):
+    at: dt.datetime
+    success: bool
+    error: str | None = Field(description="Which checks failed and why")
+    duration_ms: int | None
+
+
+class ExtractorStatusOut(BaseModel):
+    since: dt.datetime = Field(description="Start of the window")
+    hours: int
+    health: ExtractorHealth = Field(description="The worst of the operations' health")
+    operations: list[OperationStatusOut] = Field(description="Operations with events, by name")
+    recent_failures: list[FailedEventOut] = Field(description="Newest first")
+    last_smoke_test: SmokeTestRunOut | None = Field(
+        description="The latest live smoke test run, whenever it was; null if it never ran "
+        "(it is opt-in: GATEWAY_SMOKE_TEST_TIME)"
+    )
+
+
+@app.get("/status/extractors", tags=["status"])
+def get_extractor_status(
+    session: SessionDep,
+    hours: Annotated[
+        int,
+        Query(ge=1, le=extractor_status.MAX_HOURS, description="Window, in hours up to now"),
+    ] = extractor_status.DEFAULT_HOURS,
+) -> ExtractorStatusOut:
+    """Extraction health: the Gateway's recorded outcomes (`extractor_events`) of the
+    last `hours`, aggregated per operation, the latest failures and the latest live
+    smoke test run."""
+    return ExtractorStatusOut.model_validate(
+        extractor_status.extractor_status(session, hours=hours), from_attributes=True
+    )
 
 
 class RatingInput(BaseModel):

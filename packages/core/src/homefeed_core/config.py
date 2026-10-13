@@ -27,6 +27,10 @@ class Settings(BaseSettings):
     feed_refresh_time: time = time(6, 0)
     # Local time when the worker trains the ranking model (before the day's feed).
     model_training_time: time = time(3, 0)
+    # Local time when the worker runs the live Gateway smoke test against real YouTube
+    # (see homefeed_core.smoke_test); unset means it never runs. Opt-in: it uses the
+    # network, and its outcome shows on the status page.
+    gateway_smoke_test_time: time | None = None
     # Hard duration bounds for feed videos, in seconds; unset means no bound.
     feed_min_duration_seconds: int | None = None
     feed_max_duration_seconds: int | None = None
