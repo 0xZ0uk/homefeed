@@ -6,6 +6,7 @@ import {
   type Ref,
 } from "react";
 
+import { useRegisterPlayerMedia } from "#/components/PlayerMedia";
 import {
   trackWatchEvents,
   watchPosition,
@@ -49,6 +50,7 @@ export function VideoPlayer({
   const videoRef = useRef<HTMLVideoElement>(null);
   const listenerRef = useRef(onWatchEvent);
   const [error, setError] = useState<string | null>(null);
+  useRegisterPlayerMedia(videoRef);
 
   useEffect(() => {
     listenerRef.current = onWatchEvent;

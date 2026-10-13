@@ -50,6 +50,10 @@ class Settings(BaseSettings):
     llm_timeout_seconds: float = 60.0
     # At most this many videos are tagged per enrichment run, to bound cost.
     llm_max_tags_per_run: int = 200
+    # SponsorBlock (see homefeed_core.sponsorblock): the server, and the comma-separated
+    # categories the watch page skips (empty turns skipping off).
+    sponsorblock_url: str = "https://sponsor.ajay.app"
+    sponsorblock_categories: str = "sponsor,selfpromo,interaction"
 
 
 @lru_cache

@@ -12,6 +12,10 @@ import {
 import { useEffect, type ReactNode } from "react";
 
 import { AppHeader } from "#/components/AppHeader";
+import { Chapters } from "#/components/Chapters";
+import { Comments } from "#/components/Comments";
+import { PlayerMediaProvider } from "#/components/PlayerMedia";
+import { SponsorSkip } from "#/components/SponsorSkip";
 import { WatchAndRate } from "#/components/WatchAndRate";
 import { formatDuration } from "#/lib/format";
 import { showsImages } from "#/lib/display";
@@ -22,8 +26,9 @@ import { videoQuery } from "#/server/videos";
 
 /**
  * The watch page: the player and the rating (prompted when the video ends or
- * when leaving, editable any time), then title, channel and description. It
- * never autoplays and suggests nothing when the video ends.
+ * when leaving, editable any time), then title, channel, description,
+ * chapters and comments (loaded only on demand). SponsorBlock segments are
+ * skipped. It never autoplays and suggests nothing when the video ends.
  */
 export const Route = createFileRoute("/watch/$videoId")({
   loader: async ({ params, context: { queryClient } }) => {
@@ -70,6 +75,7 @@ function Watch() {
         videoId={video.id}
         poster={showsImages(display) ? video.thumbnail_url : null}
       />
+      <SponsorSkip videoId={video.id} />
       <article className="flex flex-col gap-3">
         <h2 className="text-2xl font-semibold">{video.title}</h2>
         <p className="text-gray-700">
@@ -94,6 +100,8 @@ function Watch() {
             {video.description}
           </p>
         )}
+        <Chapters chapters={video.chapters} />
+        <Comments videoId={video.id} />
       </article>
     </WatchShell>
   );
@@ -103,7 +111,7 @@ function WatchShell({ children }: { children: ReactNode }) {
   return (
     <main className="mx-auto flex max-w-4xl flex-col gap-6 p-8">
       <AppHeader />
-      {children}
+      <PlayerMediaProvider>{children}</PlayerMediaProvider>
     </main>
   );
 }
