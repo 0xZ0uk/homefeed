@@ -1325,6 +1325,13 @@ def _gateway_http_error(error: GatewayError) -> HTTPException:
     return HTTPException(status.HTTP_502_BAD_GATEWAY, str(error))
 
 
+def _tags_of(session: Session, video_id: str) -> list[VideoTagOut]:
+    return [
+        VideoTagOut.model_validate(vars(tag))
+        for tag in tags.get_video_tags(session, [video_id]).get(video_id, [])
+    ]
+
+
 @app.get("/videos/{video_id}", tags=["videos"], responses=VIDEO_ERRORS)
 def get_video(video_id: VideoId, session: SessionDep, player: PlaybackDep) -> VideoOut:
     """A video's metadata (title, channel, description, ...), stored in `videos`, and
@@ -1332,10 +1339,7 @@ def get_video(video_id: VideoId, session: SessionDep, player: PlaybackDep) -> Vi
 
     When YouTube can't be reached, the stored copy is returned with `is_stale`.
     """
-    video_tags = [
-        VideoTagOut.model_validate(vars(tag))
-        for tag in tags.get_video_tags(session, [video_id]).get(video_id, [])
-    ]
+    video_tags = _tags_of(session, video_id)
     try:
         video = player.video(video_id)
     except UnavailableError as error:
@@ -1365,6 +1369,67 @@ def get_video(video_id: VideoId, session: SessionDep, player: PlaybackDep) -> Vi
         tags=video_tags,
         is_stale=False,
     )
+
+
+class VideoTagInput(BaseModel):
+    label: str = Field(description="The tag as typed, e.g. `dovetail joints`")
+
+
+class TagSuggestionOut(BaseModel):
+    slug: str
+    label: str
+    video_count: int = Field(description="Videos currently tagged with it")
+
+
+TAG_EDIT_ERRORS: dict[int | str, dict[str, Any]] = {
+    404: {"model": ErrorDetail, "description": "The video isn't known"},
+    422: {"model": ErrorDetail, "description": "The text can't be used as a tag"},
+}
+
+
+def _require_stored_video(session: Session, video_id: str) -> None:
+    if videos.get_stored_video(session, video_id) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Video not found")
+
+
+@app.post("/videos/{video_id}/tags", tags=["videos"], responses=TAG_EDIT_ERRORS)
+def add_video_tag(video_id: VideoId, body: VideoTagInput, session: SessionDep) -> list[VideoTagOut]:
+    """Tag a video by hand. The text resolves to a canonical tag like the LLM's tags do
+    (an existing tag or alias, or a new tag). The tag is `manual` with confidence 1 and
+    stays through retagging; adding a removed tag brings it back. Returns the video's
+    tags."""
+    _require_stored_video(session, video_id)
+    if tags.add_manual_tag(session, video_id, body.label) is None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"Tags need letters or digits and at most {tags.LABEL_MAX_LENGTH} characters",
+        )
+    return _tags_of(session, video_id)
+
+
+@app.delete(
+    "/videos/{video_id}/tags/{slug}", tags=["videos"], responses={404: TAG_EDIT_ERRORS[404]}
+)
+def remove_video_tag(video_id: VideoId, slug: str, session: SessionDep) -> list[VideoTagOut]:
+    """Remove a tag from a video. It is kept as a tombstone, so retagging never adds it
+    back. Removing a tag the video doesn't have changes nothing. Returns the video's
+    tags."""
+    _require_stored_video(session, video_id)
+    tags.remove_video_tag(session, video_id, slug)
+    return _tags_of(session, video_id)
+
+
+@app.get("/tags/suggest", tags=["tags"])
+def suggest_tags(
+    session: SessionDep,
+    q: Annotated[str, Query(max_length=100, description="What's been typed so far")] = "",
+    limit: Annotated[int, Query(ge=1, le=20)] = 8,
+) -> list[TagSuggestionOut]:
+    """Existing tags to offer while typing a tag: those matching `q` by name or alias,
+    best match first, then the most used. Without `q`, the most used tags."""
+    return [
+        TagSuggestionOut.model_validate(vars(s)) for s in tags.suggest_tags(session, q, limit=limit)
+    ]
 
 
 @app.get(
