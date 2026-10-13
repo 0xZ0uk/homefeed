@@ -9,7 +9,9 @@ from sqlalchemy.orm import Session, sessionmaker
 from homefeed_core.db import open_database
 from homefeed_core.embeddings import StubEmbeddingProvider
 from homefeed_core.tags import (
+    DuplicateTagError,
     ProposedTag,
+    SameTagError,
     Tag,
     VideoTag,
     add_manual_tag,
@@ -18,11 +20,15 @@ from homefeed_core.tags import (
     get_tag,
     get_video_tags,
     is_usable,
+    list_admin_tags,
+    merge_tags,
     refresh_tag_embeddings,
     remove_video_tag,
+    rename_tag,
     resolve_tag,
     set_llm_tags,
     slugify,
+    split_alias,
     suggest_tags,
     top_tag_labels,
 )
@@ -535,3 +541,275 @@ def test_suggest_tags_matches_slugs_and_aliases_by_prefix_then_use(
         ]
         assert [s.slug for s in suggest_tags(session, "", limit=2)] == ["go", "rust"]
         assert suggest_tags(session, "100%") == []
+
+
+def link(
+    session: Session,
+    video_id: str,
+    tag: Tag,
+    *,
+    source: str = "llm",
+    confidence: float = 0.5,
+    removed: bool = False,
+) -> None:
+    session.execute(
+        text(
+            """
+            INSERT INTO video_tags (video_id, tag_id, source, confidence, removed_at)
+            VALUES (:video, :tag, :source, :confidence, :removed)
+            """
+        ),
+        {
+            "video": video_id,
+            "tag": tag.id,
+            "source": source,
+            "confidence": confidence,
+            "removed": "2026-10-13T06:00:00.000Z" if removed else None,
+        },
+    )
+
+
+def alias_sources(session: Session) -> dict[str, str]:
+    return {a: s for a, s in session.execute(text("SELECT alias, source FROM tag_aliases"))}
+
+
+def test_rename_changes_label_and_slug_and_keeps_the_old_slug_as_a_user_alias(
+    sessions: sessionmaker[Session],
+) -> None:
+    with sessions.begin() as session:
+        tag = resolve_tag(session, "wood work")
+        assert tag is not None
+
+        renamed = rename_tag(session, tag.id, " Woodworking ")
+
+        assert renamed == Tag(tag.id, "woodworking", "Woodworking")
+        assert get_tag(session, "wood-work") is None
+        assert aliases(session) == {"wood-work": "woodworking"}
+        assert alias_sources(session) == {"wood-work": "user"}
+        assert resolve_tag(session, "Wood work") == renamed
+        assert rename_tag(session, 999, "x") is None
+
+
+def test_rename_label_only_keeps_the_slug(sessions: sessionmaker[Session]) -> None:
+    with sessions.begin() as session:
+        tag = resolve_tag(session, "f1")
+        assert tag is not None
+
+        assert rename_tag(session, tag.id, "F1") == Tag(tag.id, "f1", "F1")
+        assert aliases(session) == {}
+
+
+def test_rename_to_another_tags_slug_or_alias_is_refused(
+    sessions: sessionmaker[Session],
+) -> None:
+    with sessions.begin() as session:
+        rust = resolve_tag(session, "rust")
+        go = resolve_tag(session, "go")
+        assert rust is not None and go is not None
+        session.execute(
+            text("INSERT INTO tag_aliases (alias, tag_id, source) VALUES ('golang', :id, 'auto')"),
+            {"id": go.id},
+        )
+
+        with pytest.raises(DuplicateTagError):
+            rename_tag(session, rust.id, "Go")
+        with pytest.raises(DuplicateTagError):
+            rename_tag(session, rust.id, "GoLang")
+        with pytest.raises(ValueError, match="at most"):
+            rename_tag(session, rust.id, "!!!")
+        assert get_tag(session, "rust") == rust
+
+
+def test_rename_to_its_own_alias_drops_that_alias(sessions: sessionmaker[Session]) -> None:
+    with sessions.begin() as session:
+        tag = resolve_tag(session, "rust")
+        assert tag is not None
+        session.execute(
+            text(
+                "INSERT INTO tag_aliases (alias, tag_id, source) VALUES ('rustlang', :id, 'auto')"
+            ),
+            {"id": tag.id},
+        )
+
+        rename_tag(session, tag.id, "Rustlang")
+
+        assert aliases(session) == {"rust": "rustlang"}
+
+
+def test_rename_reembeds_or_clears_the_embedding(sessions: sessionmaker[Session]) -> None:
+    embedder = StubEmbeddingProvider()
+    with sessions.begin() as session:
+        tag = resolve_tag(session, "wood work", embedder=embedder)
+        assert tag is not None
+
+        rename_tag(session, tag.id, "Woodworking", embedder=embedder)
+        assert embedder.calls[-1] == ["Woodworking"]
+        assert session.execute(
+            text("SELECT embedding IS NOT NULL, embedding_model FROM tags")
+        ).one() == (1, embedder.model)
+
+        rename_tag(session, tag.id, "Carpentry")
+        assert session.execute(text("SELECT embedding, embedding_model FROM tags")).one() == (
+            None,
+            None,
+        )
+        assert refresh_tag_embeddings(session, embedder) == [tag.id]
+
+
+def test_merge_moves_spellings_and_links(sessions: sessionmaker[Session]) -> None:
+    with sessions.begin() as session:
+        js = resolve_tag(session, "javascript")
+        node = resolve_tag(session, "node")
+        assert js is not None and node is not None
+        session.execute(
+            text("INSERT INTO tag_aliases (alias, tag_id, source) VALUES ('nodejs', :id, 'auto')"),
+            {"id": node.id},
+        )
+        link(session, VIDEO, node)
+        link(session, OTHER, js)
+
+        assert merge_tags(session, node.id, js.id) == js
+
+        assert get_tag(session, "node") is None
+        assert alias_sources(session) == {"node": "user", "nodejs": "user"}
+        assert aliases(session) == {"node": "javascript", "nodejs": "javascript"}
+        assert links(session, VIDEO) == [("javascript", "llm", 0.5, None, False)]
+        assert resolve_tag(session, "node") == js
+        assert resolve_tag(session, "nodejs") == js
+
+
+def test_merge_keeps_one_link_per_video(sessions: sessionmaker[Session]) -> None:
+    other = "ccccccccccc"
+    third = "ddddddddddd"
+    fourth = "eeeeeeeeeee"
+    with sessions.begin() as session:
+        for video_id in (other, third, fourth):
+            session.execute(
+                text("INSERT INTO videos (id, channel_id, title) VALUES (:id, 'UCx', :id)"),
+                {"id": video_id},
+            )
+        src = resolve_tag(session, "src")
+        dst = resolve_tag(session, "dst")
+        assert src is not None and dst is not None
+        # Manual beats LLM, whichever side it is on.
+        link(session, VIDEO, src, source="manual", confidence=1)
+        link(session, VIDEO, dst, confidence=0.9)
+        link(session, OTHER, src, confidence=0.9)
+        link(session, OTHER, dst, source="manual", confidence=1)
+        # An active manual link wins over a tombstone; a tombstone over an LLM link.
+        link(session, other, src, removed=True)
+        link(session, other, dst, source="manual", confidence=1)
+        link(session, third, src, confidence=0.9)
+        link(session, third, dst, removed=True)
+        # The higher confidence wins between two LLM links.
+        link(session, fourth, src, confidence=0.8)
+        link(session, fourth, dst, confidence=0.6)
+
+        merge_tags(session, src.id, dst.id)
+
+        assert links(session, VIDEO) == [("dst", "manual", 1.0, None, False)]
+        assert links(session, OTHER) == [("dst", "manual", 1.0, None, False)]
+        assert links(session, other) == [("dst", "manual", 1.0, None, False)]
+        assert links(session, third) == [("dst", "llm", 0.5, None, True)]
+        assert links(session, fourth) == [("dst", "llm", 0.8, None, False)]
+        assert session.execute(text("SELECT count(*) FROM video_tags")).scalar() == 5
+
+
+def test_merge_chains_aliases_and_beats_the_embedding_match(
+    sessions: sessionmaker[Session],
+) -> None:
+    # "js" is closest to typescript by embedding, but merging it into javascript wins.
+    embedder = StubEmbeddingProvider(
+        vectors={"js": (1, 0, 0), "typescript": (1, 0.01, 0), "javascript": (0, 1, 0)}
+    )
+    with sessions.begin() as session:
+        ts = resolve_tag(session, "typescript", embedder=embedder)
+        js = resolve_tag(session, "javascript", embedder=embedder)
+        short = resolve_tag(session, "js", embedder=embedder, threshold=2)
+        assert ts is not None and js is not None and short is not None
+        assert short.id not in (ts.id, js.id)
+        merge_tags(session, short.id, js.id)
+        merge_tags(session, js.id, ts.id)  # and again: aliases follow the chain
+        assert alias_sources(session) == {"js": "user", "javascript": "user"}
+
+        assert resolve_tag(session, "js", embedder=embedder) == ts
+        assert get_tag(session, "javascript") is None
+
+
+def test_merge_rejects_the_same_or_missing_tags(sessions: sessionmaker[Session]) -> None:
+    with sessions.begin() as session:
+        tag = resolve_tag(session, "rust")
+        assert tag is not None
+        with pytest.raises(SameTagError):
+            merge_tags(session, tag.id, tag.id)
+        assert merge_tags(session, tag.id, 999) is None
+        assert merge_tags(session, 999, tag.id) is None
+        assert get_tag(session, "rust") == tag
+
+
+def test_split_makes_the_alias_its_own_tag(sessions: sessionmaker[Session]) -> None:
+    with sessions.begin() as session:
+        js = resolve_tag(session, "javascript")
+        assert js is not None
+        session.execute(
+            text("INSERT INTO tag_aliases (alias, tag_id, source) VALUES ('node-js', :id, 'user')"),
+            {"id": js.id},
+        )
+        link(session, VIDEO, js)
+
+        node = split_alias(session, "node-js")
+
+        assert node is not None
+        assert (node.slug, node.label) == ("node-js", "node js")
+        assert aliases(session) == {}
+        assert resolve_tag(session, "Node.js") == node
+        assert links(session, VIDEO) == [("javascript", "llm", 0.5, None, False)]
+        assert split_alias(session, "node-js") is None
+
+
+def test_split_overrides_the_embedding_match(sessions: sessionmaker[Session]) -> None:
+    embedder = StubEmbeddingProvider(vectors={"js": (1, 0), "javascript": (1, 0.01)})
+    with sessions.begin() as session:
+        js = resolve_tag(session, "javascript", embedder=embedder)
+        assert js is not None
+        # "js" folds into javascript by similarity, recording an auto alias.
+        assert resolve_tag(session, "js", embedder=embedder) == js
+        assert aliases(session) == {"js": "javascript"}
+
+        short = split_alias(session, "js", embedder=embedder)
+
+        assert short is not None and short.id != js.id
+        assert session.execute(
+            text("SELECT embedding IS NOT NULL FROM tags WHERE id = :id"), {"id": short.id}
+        ).scalar()
+        assert resolve_tag(session, "js", embedder=embedder) == short
+        assert resolve_tag(session, "JS", embedder=embedder) == short
+        assert aliases(session) == {}
+
+
+def test_list_admin_tags_counts_and_searches(sessions: sessionmaker[Session]) -> None:
+    with sessions.begin() as session:
+        rust = resolve_tag(session, "Rust")
+        wood = resolve_tag(session, "Wood Working")
+        assert rust is not None and wood is not None
+        session.execute(
+            text(
+                "INSERT INTO tag_aliases (alias, tag_id, source) VALUES ('rust-lang', :id, 'auto')"
+            ),
+            {"id": rust.id},
+        )
+        link(session, VIDEO, rust)
+        link(session, OTHER, rust, removed=True)
+        link(session, OTHER, wood)
+        link(session, VIDEO, wood)
+
+        everything = list_admin_tags(session)
+        assert [(t.slug, t.video_count) for t in everything] == [
+            ("wood-working", 2),
+            ("rust", 1),
+        ]
+        assert [(a.alias, a.source) for a in everything[1].aliases] == [("rust-lang", "auto")]
+        assert [t.slug for t in list_admin_tags(session, "LANG")] == ["rust"]
+        assert [t.slug for t in list_admin_tags(session, "wood work")] == ["wood-working"]
+        assert list_admin_tags(session, "100%") == []
+        assert len(list_admin_tags(session, limit=1)) == 1

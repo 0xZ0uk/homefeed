@@ -726,6 +726,98 @@ def delete_topic(topic_id: TopicId, session: SessionDep) -> Response:
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+TAG_NOT_FOUND: dict[int | str, dict[str, Any]] = {
+    404: {"model": ErrorDetail, "description": "No such tag"}
+}
+TagAdminId = Annotated[int, Path(ge=1, description="Tag id")]
+
+
+class TagRenameInput(BaseModel):
+    label: str = Field(
+        min_length=1,
+        max_length=tags.LABEL_MAX_LENGTH,
+        description="The new label; its slug is derived from it",
+    )
+
+
+class TagMergeInput(BaseModel):
+    target_id: int = Field(ge=1, description="The tag to merge into")
+
+
+@app.get("/tag-admin", tags=["tag-admin"])
+def list_tags_admin(
+    session: SessionDep,
+    q: Annotated[
+        str | None,
+        Query(max_length=100, description="Keep tags whose label, slug or an alias contains this"),
+    ] = None,
+    limit: Annotated[int, Query(ge=1, le=1000)] = 200,
+) -> list[tags.AdminTag]:
+    """Tags for the Curation tab, with their video counts (removed links excluded) and
+    aliases, most videos first."""
+    return tags.list_admin_tags(session, q, limit=limit)
+
+
+@app.patch(
+    "/tag-admin/{tag_id}",
+    tags=["tag-admin"],
+    responses={
+        **TAG_NOT_FOUND,
+        409: {"model": ErrorDetail, "description": "Another tag has this slug: merge instead"},
+    },
+)
+def rename_tag(
+    tag_id: TagAdminId, body: TagRenameInput, session: SessionDep, embedder: EmbedderDep
+) -> tags.Tag:
+    """Rename a tag. The old slug becomes an alias of it, so old spellings still resolve.
+
+    A label that isn't usable (no letters or digits) is a 422; one whose slug belongs to
+    another tag or alias is a 409.
+    """
+    try:
+        tag = tags.rename_tag(session, tag_id, body.label, embedder=embedder)
+    except tags.DuplicateTagError as error:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
+    if tag is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Tag not found")
+    return tag
+
+
+@app.post("/tag-admin/{tag_id}/merge", tags=["tag-admin"], responses=TAG_NOT_FOUND)
+def merge_tag(tag_id: TagAdminId, body: TagMergeInput, session: SessionDep) -> tags.Tag:
+    """Merge this tag into the target and delete it: its slug and aliases become aliases
+    of the target and its video links move there. Returns the target. Merging a tag into
+    itself is a 422."""
+    try:
+        target = tags.merge_tags(session, tag_id, body.target_id)
+    except tags.SameTagError as error:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
+    if target is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Tag not found")
+    return target
+
+
+@app.post(
+    "/tag-admin/aliases/{alias}/split",
+    tags=["tag-admin"],
+    status_code=status.HTTP_201_CREATED,
+    responses={404: {"model": ErrorDetail, "description": "No such alias"}},
+)
+def split_tag_alias(
+    alias: Annotated[str, Path(min_length=1, max_length=100, description="The alias (a slug)")],
+    session: SessionDep,
+    embedder: EmbedderDep,
+) -> tags.Tag:
+    """Detach an alias into a tag of its own, which no longer folds into the old tag.
+    Video links stay with the old tag. Returns the new tag."""
+    tag = tags.split_alias(session, alias, embedder=embedder)
+    if tag is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Alias not found")
+    return tag
+
+
 SearchQuery = Annotated[
     str,
     Field(
