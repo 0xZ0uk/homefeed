@@ -105,8 +105,8 @@ export interface Command {
  * The API: uvicorn serving `homefeed_api.main:app` on 127.0.0.1 (as the Docker image does,
  * plus `-I`: ignore PYTHON* env vars and the user's site-packages, so nothing outside the
  * bundled interpreter leaks in; `-u`/`-X utf8` because `-I` also drops PYTHONUNBUFFERED and
- * PYTHONUTF8). Its working directory is the data dir: settings read the nearest `.env` at or
- * above it, and the repo's `.env` must not apply in dev.
+ * PYTHONUTF8). Its working directory is the data dir; `.env` files are never read
+ * (`HOMEFEED_NO_DOTENV`, see env.ts), so neither the repo's nor a stray `~/.env` applies.
  */
 export function apiCommand(
   layout: Layout,

@@ -42,8 +42,13 @@ export function apiEnv(options: {
     EMBEDDING_PROVIDER: "local",
     EMBEDDING_MODEL: "BAAI/bge-small-en-v1.5",
     LLM_PROVIDER: "openrouter",
+    // yt-dlp breaks when YouTube changes; the app can't be rebuilt that quickly.
+    YTDLP_AUTO_UPDATE: "true",
     HOMEFEED_JS_RUNTIME: options.jsRuntime,
     ELECTRON_RUN_AS_NODE: "1",
+    // Never read a `.env` file: settings would pick up any at or above the data dir
+    // (e.g. `~/.env`).
+    HOMEFEED_NO_DOTENV: "1",
   };
 }
 

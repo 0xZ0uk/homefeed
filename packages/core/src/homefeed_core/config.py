@@ -1,3 +1,4 @@
+import os
 from datetime import time
 from functools import lru_cache
 from pathlib import Path
@@ -107,8 +108,11 @@ def get_settings() -> Settings:
 
     Turbo runs each package's tasks from its own directory, so relative paths are
     resolved against the `.env` directory to keep api and worker on the same files.
+    HOMEFEED_NO_DOTENV=1 (set by the desktop app) skips `.env` files entirely, so a stray
+    one above the data dir (e.g. `~/.env`) can't change its configuration.
     """
-    env_file = find_dotenv(usecwd=True)
+    no_dotenv = os.environ.get("HOMEFEED_NO_DOTENV", "") not in ("", "0", "false")
+    env_file = "" if no_dotenv else find_dotenv(usecwd=True)
     # Pyright only sees the dataclass_transform fields, not BaseSettings' `_env_file` init arg.
     settings = Settings(_env_file=env_file or None)  # pyright: ignore[reportCallIssue]
     base = Path(env_file).parent if env_file else Path.cwd()

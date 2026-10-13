@@ -44,6 +44,7 @@ import {
 import { findFreePorts } from "./ports.js";
 import { RestartPolicy, Service } from "./service.js";
 import { SPLASH_URL } from "./splash.js";
+import { Updater } from "./updater.js";
 import { classifyUrl } from "./urls.js";
 import {
   initialBounds,
@@ -97,6 +98,8 @@ let splashWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 const restarts = new RestartPolicy();
 const restarting = new Set<Service>();
+const updater = new Updater(log, () => updateTrayMenu());
+let updaterStarted = false;
 
 // --- Child processes ------------------------------------------------------------------
 
@@ -219,6 +222,14 @@ async function start(): Promise<void> {
     const authUrl = await launchServices();
     phase = "running";
     await openMainWindow(authUrl);
+    if (!updaterStarted) {
+      updaterStarted = true;
+      updater.start({
+        isPackaged: app.isPackaged,
+        platform: process.platform,
+        env,
+      });
+    }
   } catch (error) {
     await fail(error);
   } finally {
@@ -393,8 +404,18 @@ function setAutostart(enabled: boolean): void {
 }
 
 function updateTrayMenu(): void {
+  const update = updater.readyVersion;
   tray?.setContextMenu(
     Menu.buildFromTemplate([
+      ...(update
+        ? [
+            {
+              label: `Restart to update (${update})`,
+              click: restartToUpdate,
+            },
+            { type: "separator" as const },
+          ]
+        : []),
       { label: "Open Homefeed", click: showMainWindow },
       { type: "separator" },
       {
@@ -431,6 +452,33 @@ function createTray(): void {
 
 // --- App lifecycle --------------------------------------------------------------------
 
+/** Stops the children before quitting (any quit, including one that installs an update). */
+async function shutdown(): Promise<void> {
+  phase = "stopping";
+  quitting = true;
+  updater.stop();
+  saveMainWindowState();
+  log("quitting");
+  try {
+    await stopServices();
+  } finally {
+    shutdownDone = true;
+    log("stopped");
+  }
+}
+
+/** Tray "Restart to update": stop the children first, their files are being replaced. */
+function restartToUpdate(): void {
+  if (phase === "stopping") return;
+  log(`restarting to install update ${updater.readyVersion}`);
+  void shutdown().finally(() => {
+    updater.quitAndInstall();
+    // If the installer couldn't start, quit anyway (the children are gone); the update
+    // is then retried on quit.
+    setTimeout(() => app.quit(), 3000);
+  });
+}
+
 function killServicesSync(): void {
   api?.killSync();
   web?.killSync();
@@ -461,14 +509,7 @@ if (!app.requestSingleInstanceLock()) {
     if (shutdownDone) return;
     event.preventDefault();
     if (phase === "stopping") return;
-    phase = "stopping";
-    saveMainWindowState();
-    log("quitting");
-    void stopServices().finally(() => {
-      shutdownDone = true;
-      log("stopped");
-      app.quit();
-    });
+    void shutdown().finally(() => app.quit());
   });
 
   if (process.platform === "win32") app.setAppUserModelId(APP_ID);

@@ -49,8 +49,10 @@ describe("apiEnv", () => {
       EMBEDDING_PROVIDER: "local",
       EMBEDDING_MODEL: "BAAI/bge-small-en-v1.5",
       LLM_PROVIDER: "openrouter",
+      YTDLP_AUTO_UPDATE: "true",
       HOMEFEED_JS_RUNTIME: "/opt/Homefeed/homefeed",
       ELECTRON_RUN_AS_NODE: "1",
+      HOMEFEED_NO_DOTENV: "1",
     });
   });
 });

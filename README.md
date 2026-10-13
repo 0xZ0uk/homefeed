@@ -81,6 +81,8 @@ HOMEFEED_USER_DATA_DIR=/tmp/homefeed-test nub run desktop  # with a throwaway pr
 
 It keeps its data, logs and window state in Electron's user data dir (`~/.config/Homefeed` on Linux), never the repo's `data/` or `.env`. See [apps/desktop/README.md](apps/desktop/README.md) for what it runs, where it logs, and the runtime layout a packaged build must have.
 
+Installers (Windows NSIS, Linux AppImage) are built by `.github/workflows/desktop-release.yml` on `desktop-v*` tags and published to a public releases repo the app updates from; see "Building installers" and "Releasing" in [apps/desktop/README.md](apps/desktop/README.md). [apps/desktop/INSTALL.md](apps/desktop/INSTALL.md) is the install guide for people you share it with.
+
 ## Layout
 
 - `apps/api`: FastAPI app (`homefeed_api`), http://localhost:8000 in dev
