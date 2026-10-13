@@ -7,6 +7,7 @@ from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from homefeed_core.db import open_database
+from homefeed_core.embeddings import StubEmbeddingProvider
 from homefeed_core.tags import (
     ProposedTag,
     Tag,
@@ -16,9 +17,11 @@ from homefeed_core.tags import (
     get_tag,
     get_video_tags,
     is_usable,
+    refresh_tag_embeddings,
     resolve_tag,
     set_llm_tags,
     slugify,
+    top_tag_labels,
 )
 
 NOW = datetime(2026, 10, 13, 6, 0, tzinfo=UTC)
@@ -250,3 +253,188 @@ def test_retagging_keeps_manual_tags_and_tombstones(sessions: sessionmaker[Sessi
             ("embedded", "manual", 1.0, None, False),  # still manual
         ]
         assert [tag.slug for tag in get_video_tags(session, [VIDEO])[VIDEO]] == ["embedded"]
+
+
+# Embedding matches
+
+# Four-dimensional vectors with chosen similarities to "Rust": "rust lang" is 0.95 close
+# (a merge), "Rust game" is 0.8 (the other Rust, a near-miss under the 0.88 threshold).
+RUST_VECTORS = {
+    "Rust": [1.0, 0.0, 0.0, 0.0],
+    "rust lang": [0.95, 0.312_249_9, 0.0, 0.0],
+    "Rust game": [0.8, 0.6, 0.0, 0.0],
+    "Baking": [0.0, 0.0, 1.0, 0.0],
+}
+
+
+def rust_embedder(model: str = "stub-embedding-v1") -> StubEmbeddingProvider:
+    return StubEmbeddingProvider(model, dimensions=4, vectors=RUST_VECTORS)
+
+
+def embedding_models(session: Session) -> dict[str, str | None]:
+    rows = session.execute(text("SELECT slug, embedding_model FROM tags"))
+    return {slug: model for slug, model in rows}
+
+
+def test_new_tags_are_stored_with_their_embedding(sessions: sessionmaker[Session]) -> None:
+    embedder = rust_embedder()
+
+    with sessions.begin() as session:
+        resolve_tag(session, "Rust", embedder=embedder)
+        resolve_tag(session, "rust", embedder=embedder)  # a slug match: not embedded again
+
+    with sessions() as session:
+        assert embedding_models(session) == {"rust": "stub-embedding-v1"}
+    assert embedder.calls == [["Rust"]]
+
+
+def test_a_similar_spelling_merges_into_the_tag_as_an_alias(
+    sessions: sessionmaker[Session],
+) -> None:
+    embedder = rust_embedder()
+    with sessions.begin() as session:
+        rust = resolve_tag(session, "Rust", embedder=embedder)
+        merged = resolve_tag(session, "rust lang", embedder=embedder)
+        again = resolve_tag(session, "rust lang", embedder=embedder)
+
+    assert rust is not None and merged == rust and again == rust
+    with sessions() as session:
+        assert aliases(session) == {"rust-lang": "rust"}
+        assert session.execute(text("SELECT source FROM tag_aliases")).scalar_one() == "auto"
+        assert embedding_models(session) == {"rust": "stub-embedding-v1"}
+    assert embedder.calls == [["Rust"], ["rust lang"]]  # the alias answers the second time
+
+
+def test_a_near_miss_stays_a_separate_tag(sessions: sessionmaker[Session]) -> None:
+    embedder = rust_embedder()
+    with sessions.begin() as session:
+        rust = resolve_tag(session, "Rust", embedder=embedder)
+        game = resolve_tag(session, "Rust game", embedder=embedder)
+
+    assert rust is not None and game is not None and game.id != rust.id
+    with sessions() as session:
+        assert aliases(session) == {}
+        assert embedding_models(session) == {
+            "rust": "stub-embedding-v1",
+            "rust-game": "stub-embedding-v1",
+        }
+
+
+def test_the_threshold_is_configurable(sessions: sessionmaker[Session]) -> None:
+    embedder = rust_embedder()
+    with sessions.begin() as session:
+        rust = resolve_tag(session, "Rust", embedder=embedder)
+        game = resolve_tag(session, "Rust game", embedder=embedder, threshold=0.75)
+        strict = resolve_tag(session, "rust lang", embedder=embedder, threshold=0.99)
+
+    assert game == rust
+    assert strict is not None and strict.slug == "rust-lang"
+
+
+def test_user_aliases_win_over_similarity(sessions: sessionmaker[Session]) -> None:
+    embedder = rust_embedder()
+    with sessions.begin() as session:
+        rust = resolve_tag(session, "Rust", embedder=embedder)
+        baking = resolve_tag(session, "Baking", embedder=embedder)
+        assert rust is not None and baking is not None
+        session.execute(
+            text(
+                "INSERT INTO tag_aliases (alias, tag_id, source) VALUES ('rust-lang', :id, 'user')"
+            ),
+            {"id": baking.id},
+        )
+        resolved = resolve_tag(session, "rust lang", embedder=embedder)
+
+    assert resolved == baking
+    assert embedder.calls == [["Rust"], ["Baking"]]
+
+
+def test_tags_without_an_embedding_or_with_another_model_do_not_match(
+    sessions: sessionmaker[Session],
+) -> None:
+    with sessions.begin() as session:
+        resolve_tag(session, "Rust")  # made without an embedder
+        old = resolve_tag(session, "Baking", embedder=rust_embedder("stub-embedding-v0"))
+        assert old is not None
+        result = resolve_tag(session, "rust lang", embedder=rust_embedder())
+
+    assert result is not None and result.slug == "rust-lang"
+
+
+def test_embedding_failure_still_resolves_tags(sessions: sessionmaker[Session]) -> None:
+    class Broken(StubEmbeddingProvider):
+        def embed(self, texts):  # type: ignore[no-untyped-def]
+            raise RuntimeError("model unavailable")
+
+    with sessions.begin() as session:
+        tag = resolve_tag(session, "Rust", embedder=Broken())
+        assert tag is not None
+        assert embedding_models(session) == {"rust": None}
+        refreshed = refresh_tag_embeddings(session, rust_embedder())
+
+    assert refreshed == [tag.id]
+    with sessions() as session:
+        assert embedding_models(session) == {"rust": "stub-embedding-v1"}
+
+
+def test_set_llm_tags_embeds_all_proposals_in_one_call(sessions: sessionmaker[Session]) -> None:
+    embedder = rust_embedder()
+    with sessions.begin() as session:
+        resolve_tag(session, "Rust", embedder=embedder)
+    embedder.calls.clear()
+
+    with sessions.begin() as session:
+        tags = set_llm_tags(
+            session,
+            VIDEO,
+            [
+                ProposedTag("rust lang", 0.9),
+                ProposedTag("Rust game", 0.8),
+                ProposedTag("Baking", 0.7),
+                ProposedTag("rust", 0.6),  # a slug match: not embedded
+            ],
+            prompt_version=1,
+            embedder=embedder,
+        )
+
+    assert [t.slug for t in tags] == ["rust", "rust-game", "baking"]
+    assert embedder.calls == [["rust lang", "Rust game", "Baking"]]
+
+
+def test_refresh_tag_embeddings_after_a_model_change(sessions: sessionmaker[Session]) -> None:
+    embedder = rust_embedder()
+    with sessions.begin() as session:
+        resolve_tag(session, "Rust", embedder=embedder)
+        resolve_tag(session, "Baking")
+    other = rust_embedder("stub-embedding-v2")
+
+    with sessions.begin() as session:
+        refreshed = refresh_tag_embeddings(session, other)
+        assert refresh_tag_embeddings(session, other) == []
+        models = embedding_models(session)
+        merged = resolve_tag(session, "rust lang", embedder=other)
+
+    assert len(refreshed) == 2
+    assert models == {"rust": "stub-embedding-v2", "baking": "stub-embedding-v2"}
+    assert merged is not None and merged.slug == "rust"
+
+
+def test_top_tag_labels_by_video_count_without_removed_links(
+    sessions: sessionmaker[Session],
+) -> None:
+    with sessions.begin() as session:
+        for video_id, labels in ((VIDEO, ["Rust", "Baking", "Chess"]), (OTHER, ["Rust", "Baking"])):
+            set_llm_tags(
+                session, video_id, [ProposedTag(label, 0.9) for label in labels], prompt_version=1
+            )
+        session.execute(
+            text(
+                "UPDATE video_tags SET removed_at = '2026-10-13T00:00:00.000Z' "
+                "WHERE video_id = :video AND tag_id = (SELECT id FROM tags WHERE slug = 'baking')"
+            ),
+            {"video": OTHER},
+        )
+        session.execute(text("INSERT INTO tags (slug, label) VALUES ('unused', 'Unused')"))
+
+        assert top_tag_labels(session, 2) == ["Baking", "Rust"]
+        assert top_tag_labels(session, 10) == ["Baking", "Chess", "Rust"]

@@ -37,10 +37,11 @@ from homefeed_core.llm_tags import (
     get_tags,
     parse_answer,
     store_tags,
+    system_prompt,
 )
 from homefeed_core.model_features import FEATURE_NAMES, ModelInput, feature_row
 from homefeed_core.ratings import set_rating
-from homefeed_core.tags import ProposedTag, VideoTag, get_video_tags
+from homefeed_core.tags import ProposedTag, VideoTag, get_video_tags, set_llm_tags
 
 NOW = datetime(2026, 10, 13, 6, 0, tzinfo=UTC)
 CHANNEL = make_channel("UC" + "w" * 22, title="Woodworking", handle="@wood")
@@ -578,3 +579,47 @@ def test_untagged_videos_have_unknown_tag_features() -> None:
 
 def test_stub_answers_are_valid_json() -> None:
     assert json.loads(StubLLMProvider().default)["topic"] in TOPICS
+
+
+def test_prompt_lists_the_most_used_tags(sessions: sessionmaker[Session]) -> None:
+    add_videos(sessions, VIDEO.id, BAIT.id, "ccccccccccc")
+    provider = StubLLMProvider(default=DEEP)
+    tagger = Tagger(sessions, provider)
+    tagger.tag_many([VIDEO.id])
+    with sessions.begin() as session:
+        set_llm_tags(session, "ccccccccccc", [ProposedTag("Rust", 0.9)], prompt_version=1)
+
+    tagger.tag_many([BAIT.id])
+
+    first, second = (system for system, _ in provider.calls)
+    assert first == SYSTEM_PROMPT
+    assert second == system_prompt(["Dovetail joints", "hand tools", "Rust", "woodworking"])
+    assert second.startswith(SYSTEM_PROMPT)
+    assert "Dovetail joints; hand tools; Rust; woodworking" in second
+
+
+def test_tagger_merges_similar_tags_with_its_embedder(sessions: sessionmaker[Session]) -> None:
+    add_videos(sessions, VIDEO.id, BAIT.id)
+    embedder = StubEmbeddingProvider(
+        dimensions=4,
+        vectors={"Rust": [1, 0, 0, 0], "rust lang": [0.95, 0.3122499, 0, 0]},
+    )
+
+    def answer(tag: str) -> str:
+        return json.dumps(
+            {
+                "topic": "other",
+                "depth": 0.5,
+                "clickbait": 0,
+                "rage_bait": 0,
+                "tags": [{"tag": tag, "confidence": 0.9}],
+            }
+        )
+
+    provider = StubLLMProvider(answers={VIDEO.id: answer("Rust")}, default=answer("rust lang"))
+    tagger = Tagger(sessions, provider, embedder=embedder)
+
+    tagger.tag_many([VIDEO.id, BAIT.id])
+
+    assert stored_tags(sessions, VIDEO.id) == [("rust", 0.9)]
+    assert stored_tags(sessions, BAIT.id) == [("rust", 0.9)]

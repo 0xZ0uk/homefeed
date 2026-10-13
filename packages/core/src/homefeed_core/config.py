@@ -56,6 +56,10 @@ class Settings(BaseSettings):
     # At most this many videos are tagged per enrichment run, to bound cost (also how
     # fast a prompt version bump retags the library).
     llm_max_tags_per_run: int = 200
+    # Cosine similarity from which a proposed tag is merged into the most similar existing
+    # one (as an alias) instead of becoming a new tag; see homefeed_core.tags. Higher
+    # merges less.
+    tag_merge_threshold: float = 0.88
     # SponsorBlock (see homefeed_core.sponsorblock): the server, and the comma-separated
     # categories the watch page skips (empty turns skipping off).
     sponsorblock_url: str = "https://sponsor.ajay.app"

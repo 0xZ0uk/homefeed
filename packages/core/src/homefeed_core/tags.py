@@ -10,10 +10,18 @@ map to a tag through `tag_aliases`, so variants of one idea share a tag.
 2. an alias with that slug;
 3. a tag or alias spelled the same apart from hyphens (`wood-working` is
    `woodworking`, `node-js` is `nodejs`); the new spelling is recorded as an alias;
-4. otherwise, a new tag labelled with the text.
+4. when an embedder is passed, the existing tag whose embedding is most similar to the
+   text's, if the cosine similarity reaches the threshold (`TAG_MERGE_THRESHOLD`,
+   0.88 by default); the spelling is recorded as an alias, as in 3;
+5. otherwise, a new tag labelled with the text (and embedded, if there is an embedder).
 
-Later steps (e.g. matching tag embeddings) slot in before 4, and should record the
-proposed spelling as an alias the same way (`_add_alias`).
+Aliases are checked before embeddings, so an alias made by hand (source 'user') always
+wins over a similarity match.
+
+Every tag stores the embedding of its label and the model that made it (the same model
+as videos and topics). A tag without one (made before embeddings existed, or while the
+embedder failed) just doesn't take part in step 4; `refresh_tag_embeddings` gives it one,
+and re-embeds all after an `EMBEDDING_MODEL` change (the worker calls it).
 
 Videos link to tags in `video_tags`, with a source: `llm` (proposed by the tagger in
 homefeed_core.llm_tags, with the model's confidence and the prompt version) or `manual`
@@ -22,6 +30,7 @@ retagging and leaves manual links alone. A link with `removed_at` set is a tombs
 removed by hand: retagging never brings it back, and readers (`get_video_tags`) skip it.
 """
 
+import logging
 import re
 import unicodedata
 from collections.abc import Iterable, Sequence
@@ -32,10 +41,18 @@ from typing import Literal, cast
 from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
+from homefeed_core.embeddings import Embedding, EmbeddingProvider, serialize_embedding
 from homefeed_core.gateway.events import format_timestamp
+
+logger = logging.getLogger(__name__)
 
 # Longer proposals are sentences, not tags.
 LABEL_MAX_LENGTH = 50
+
+# Cosine similarity from which a proposed tag is another spelling of an existing one.
+# Conservative: a wrong merge hides a distinction, a missed one only leaves a duplicate
+# for the user to merge by hand.
+DEFAULT_MERGE_THRESHOLD = 0.88
 
 TagSource = Literal["llm", "manual"]
 
@@ -98,20 +115,40 @@ def get_tag(session: Session, slug: str) -> Tag | None:
 
 
 def find_tag(session: Session, value: str) -> Tag | None:
-    """The existing tag `value` resolves to (steps 1 to 3 of `resolve_tag`), without
-    writing anything; None when it would be a new tag."""
+    """The existing tag `value` resolves to by slug, alias or spelling (steps 1 to 3 of
+    `resolve_tag`), without writing anything; None when it would be a new tag or needs an
+    embedding to decide."""
     tag, _ = _match(session, slugify(clean_label(value)))
     return tag
 
 
-def resolve_tag(session: Session, value: str, *, now: datetime | None = None) -> Tag | None:
+def resolve_tag(
+    session: Session,
+    value: str,
+    *,
+    embedder: EmbeddingProvider | None = None,
+    threshold: float = DEFAULT_MERGE_THRESHOLD,
+    embedding: Embedding | None = None,
+    now: datetime | None = None,
+) -> Tag | None:
     """The canonical tag for a spelling, found or created (see the module docstring).
-    None when `value` isn't usable as a tag (`is_usable`)."""
+    None when `value` isn't usable as a tag (`is_usable`).
+
+    With an `embedder`, spellings without a slug or alias match are embedded and matched
+    by similarity (`threshold`), and a new tag is stored with its embedding. `embedding`
+    is the vector of the cleaned label when the caller has embedded it already (in a
+    batch, see `set_llm_tags`). If embedding fails, the tag is resolved without it."""
     if not is_usable(value):
         return None
     label = clean_label(value)
     slug = slugify(label)
     tag, needs_alias = _match(session, slug)
+    if tag is None and embedder is not None:
+        if embedding is None:
+            embedding = _embed_labels(embedder, [label])[0]
+        if embedding is not None:
+            tag = _match_embedding(session, embedder, embedding, threshold)
+            needs_alias = tag is not None
     if tag is not None:
         if needs_alias:
             _add_alias(session, slug, tag, now=now)
@@ -119,18 +156,25 @@ def resolve_tag(session: Session, value: str, *, now: datetime | None = None) ->
     row = session.execute(
         text(
             """
-            INSERT INTO tags (slug, label, created_at, updated_at)
-            VALUES (:slug, :label, :now, :now)
+            INSERT INTO tags (slug, label, embedding, embedding_model, created_at, updated_at)
+            VALUES (:slug, :label, :embedding, :model, :now, :now)
             RETURNING id
             """
         ),
-        {"slug": slug, "label": label, "now": format_timestamp(now or datetime.now(UTC))},
+        {
+            "slug": slug,
+            "label": label,
+            "embedding": None if embedding is None else serialize_embedding(embedding),
+            "model": None if embedding is None or embedder is None else embedder.model,
+            "now": format_timestamp(now or datetime.now(UTC)),
+        },
     ).one()
     return Tag(row[0], slug, label)
 
 
 def _match(session: Session, slug: str) -> tuple[Tag | None, bool]:
-    """(existing tag for `slug`, whether `slug` should become an alias of it)."""
+    """(existing tag for `slug` by slug, alias or spelling, whether `slug` should become
+    an alias of it)."""
     if not slug:
         return None, False
     tag = get_tag(session, slug)
@@ -165,6 +209,81 @@ def _match(session: Session, slug: str) -> tuple[Tag | None, bool]:
     return None, False
 
 
+def _match_embedding(
+    session: Session, embedder: EmbeddingProvider, embedding: Embedding, threshold: float
+) -> Tag | None:
+    """The tag embedded by `embedder`'s model most similar to `embedding`, if it reaches
+    `threshold`. Tags without an embedding, or with one of another model, are skipped."""
+    row = session.execute(
+        text(
+            """
+            SELECT id, slug, label, 1.0 - vec_distance_cosine(embedding, :embedding) AS similarity
+            FROM tags WHERE embedding_model = :model AND embedding IS NOT NULL
+            ORDER BY similarity DESC, id LIMIT 1
+            """
+        ),
+        {"embedding": serialize_embedding(embedding), "model": embedder.model},
+    ).one_or_none()
+    if row is None or row.similarity < threshold:
+        return None
+    return Tag(row.id, row.slug, row.label)
+
+
+def _embed_labels(embedder: EmbeddingProvider, labels: Sequence[str]) -> list[Embedding | None]:
+    """One embedding per label in a single call, or Nones if the embedder fails (tags
+    then work without embeddings until `refresh_tag_embeddings`)."""
+    if not labels:
+        return []
+    try:
+        vectors = embedder.embed(labels)
+    except Exception:
+        logger.exception("Could not embed %d tag labels; resolving without embeddings", len(labels))
+        return [None] * len(labels)
+    return list(vectors)
+
+
+def refresh_tag_embeddings(session: Session, embedder: EmbeddingProvider) -> list[int]:
+    """Embed the labels of tags without an embedding from `embedder`'s model: new ones
+    made without an embedder, and all after an `EMBEDDING_MODEL` change. Returns the ids
+    of the tags embedded."""
+    rows = session.execute(
+        text(
+            """
+            SELECT id, label FROM tags
+            WHERE embedding IS NULL OR embedding_model IS NOT :model ORDER BY id
+            """
+        ),
+        {"model": embedder.model},
+    ).all()
+    if not rows:
+        return []
+    vectors = embedder.embed([label for _, label in rows])
+    session.execute(
+        text("UPDATE tags SET embedding = :embedding, embedding_model = :model WHERE id = :id"),
+        [
+            {"id": tag_id, "embedding": serialize_embedding(vector), "model": embedder.model}
+            for (tag_id, _), vector in zip(rows, vectors, strict=True)
+        ],
+    )
+    return [tag_id for tag_id, _ in rows]
+
+
+def top_tag_labels(session: Session, limit: int) -> list[str]:
+    """The labels of the `limit` tags on the most videos (removed links don't count),
+    alphabetical so the same set always reads the same."""
+    rows = session.execute(
+        text(
+            """
+            SELECT t.label FROM tags AS t JOIN video_tags AS vt ON vt.tag_id = t.id
+            WHERE vt.removed_at IS NULL
+            GROUP BY t.id ORDER BY count(*) DESC, t.id LIMIT :limit
+            """
+        ),
+        {"limit": limit},
+    )
+    return sorted((label for (label,) in rows), key=lambda label: (label.casefold(), label))
+
+
 def _add_alias(session: Session, alias: str, tag: Tag, *, now: datetime | None = None) -> None:
     """Record `alias` (a slug) as another spelling of `tag`, found automatically."""
     session.execute(
@@ -185,6 +304,8 @@ def set_llm_tags(
     proposals: Sequence[ProposedTag],
     *,
     prompt_version: int,
+    embedder: EmbeddingProvider | None = None,
+    threshold: float = DEFAULT_MERGE_THRESHOLD,
     now: datetime | None = None,
 ) -> list[Tag]:
     """Make `proposals` the LLM tags of `video_id`, resolving each to its canonical tag.
@@ -193,12 +314,36 @@ def set_llm_tags(
     are kept as they are: a proposal for a tag the user added or removed by hand changes
     nothing. Proposals resolving to the same tag keep the highest confidence. Returns
     the resolved tags, most confident first.
+
+    With an `embedder`, the proposals that need an embedding to resolve are embedded
+    together in one call (see `resolve_tag`).
     """
     timestamp = format_timestamp(now or datetime.now(UTC))
     confidences: dict[int, float] = {}
     resolved: dict[int, Tag] = {}
-    for proposal in sorted(proposals, key=lambda p: -p.confidence):
-        tag = resolve_tag(session, proposal.label, now=now)
+    ranked = sorted(proposals, key=lambda p: -p.confidence)
+    embeddings: dict[str, Embedding | None] = {}
+    if embedder is not None:
+        unmatched = list(
+            dict.fromkeys(
+                clean_label(p.label)
+                for p in ranked
+                if is_usable(p.label) and find_tag(session, p.label) is None
+            )
+        )
+        embeddings = dict(zip(unmatched, _embed_labels(embedder, unmatched), strict=True))
+    for proposal in ranked:
+        label = clean_label(proposal.label)
+        tag = resolve_tag(
+            session,
+            proposal.label,
+            # Without a vector (the batch failed) a proposal is resolved without
+            # embeddings rather than embedded again one by one.
+            embedder=embedder if embeddings.get(label) is not None else None,
+            threshold=threshold,
+            embedding=embeddings.get(label),
+            now=now,
+        )
         if tag is None or tag.id in resolved:
             continue
         resolved[tag.id] = tag

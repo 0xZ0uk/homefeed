@@ -45,8 +45,16 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from homefeed_core.config import Settings, get_settings
 from homefeed_core.db import get_session_factory
+from homefeed_core.embeddings import EmbeddingProvider, get_embedding_provider
 from homefeed_core.gateway.events import format_timestamp
-from homefeed_core.tags import ProposedTag, is_usable, set_llm_tags, slugify
+from homefeed_core.tags import (
+    DEFAULT_MERGE_THRESHOLD,
+    ProposedTag,
+    is_usable,
+    set_llm_tags,
+    slugify,
+    top_tag_labels,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +93,8 @@ TOPICS = (
 # How many specific tags the prompt asks for; extra ones in an answer are dropped.
 MIN_TAGS = 3
 MAX_TAGS = 8
+# How many of the library's most-used tags the prompt lists for the model to reuse.
+TOP_TAGS_IN_PROMPT = 200
 DESCRIPTION_CHARS = 1500
 TRANSCRIPT_CHARS = 4000
 
@@ -377,6 +387,23 @@ metadata and the start of its transcript, answer with one JSON object and nothin
 Judge the content, not whether you agree with it."""
 
 
+def system_prompt(existing_tags: Sequence[str] = ()) -> str:
+    """`SYSTEM_PROMPT`, plus the library's most-used tags (`top_tag_labels`) when there
+    are any, so the model reuses them rather than coining variants. The list comes last
+    so the fixed part stays a cacheable prefix, and the tagger builds it once per run so
+    all of a run's prompts share it. It isn't part of the answer format, so it doesn't
+    change `TAG_PROMPT_VERSION`."""
+    if not existing_tags:
+        return SYSTEM_PROMPT
+    return (
+        f"{SYSTEM_PROMPT}\n\nTags already used in this library, most used first by video "
+        "count (alphabetical here):\n"
+        + "; ".join(existing_tags)
+        + "\nPrefer one of these, spelled exactly like this, when it fits what the video is "
+        "about. Add a new tag only when none of them does."
+    )
+
+
 @dataclass(frozen=True)
 class TagAnswer:
     """What a model answered for one video."""
@@ -623,11 +650,16 @@ class Tagger:
         provider: LLMProvider,
         *,
         max_per_run: int | None = None,
+        embedder: EmbeddingProvider | None = None,
+        merge_threshold: float = DEFAULT_MERGE_THRESHOLD,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._sessions = sessions
         self._provider = provider
         self._max_per_run = max_per_run
+        # Tags are embedded and near-duplicates merged (see homefeed_core.tags) only with one.
+        self._embedder = embedder
+        self._merge_threshold = merge_threshold
         self._now = now
 
     @property
@@ -642,6 +674,7 @@ class Tagger:
         with self._sessions() as session:
             current = get_tags(session, ids)
             inputs = load_tag_inputs(session, [v for v in ids if v not in current])
+            system = system_prompt(top_tag_labels(session, TOP_TAGS_IN_PROMPT))
         calls = 0
         usage = TokenUsage()
         for index, video_id in enumerate(ids):
@@ -654,7 +687,7 @@ class Tagger:
                 continue
             calls += 1
             try:
-                completion = self._provider.complete(SYSTEM_PROMPT, tag_prompt(video))
+                completion = self._provider.complete(system, tag_prompt(video))
                 usage += completion.usage or TokenUsage()
                 answer = parse_answer(completion.text)
             except LLMUnavailableError as error:
@@ -671,7 +704,13 @@ class Tagger:
             with self._sessions.begin() as session:
                 store_tags(session, video_id, answer.scores, model=self.model, now=now)
                 set_llm_tags(
-                    session, video_id, answer.tags, prompt_version=TAG_PROMPT_VERSION, now=now
+                    session,
+                    video_id,
+                    answer.tags,
+                    prompt_version=TAG_PROMPT_VERSION,
+                    embedder=self._embedder,
+                    threshold=self._merge_threshold,
+                    now=now,
                 )
             report.tagged.append(video_id)
         report = replace(report, usage=usage)
@@ -707,4 +746,10 @@ def get_tagger() -> Tagger | None:
     provider = get_llm_provider(settings)
     if provider is None:
         return None
-    return Tagger(get_session_factory(), provider, max_per_run=settings.llm_max_tags_per_run)
+    return Tagger(
+        get_session_factory(),
+        provider,
+        max_per_run=settings.llm_max_tags_per_run,
+        embedder=get_embedding_provider(),
+        merge_threshold=settings.tag_merge_threshold,
+    )
