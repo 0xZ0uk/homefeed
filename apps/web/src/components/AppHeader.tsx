@@ -33,6 +33,12 @@ export function AppHeader({ title = "Homefeed" }: { title?: string }) {
         >
           Models
         </Link>
+        <Link
+          to="/settings"
+          className="underline aria-[current=page]:font-medium aria-[current=page]:no-underline"
+        >
+          Settings
+        </Link>
         <LogoutButton />
       </nav>
     </header>

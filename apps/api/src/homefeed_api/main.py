@@ -4,7 +4,19 @@ from contextlib import asynccontextmanager
 from functools import lru_cache
 from typing import Annotated, Any, Literal
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Path, Query, Response, status
+from fastapi import (
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    Path,
+    Query,
+    Response,
+    UploadFile,
+    status,
+)
 from fastapi.responses import StreamingResponse
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
@@ -13,6 +25,7 @@ from sqlalchemy.orm import Session
 from homefeed_core import (
     curation,
     feeds,
+    importer,
     insights,
     playback,
     poller,
@@ -913,3 +926,49 @@ def activate_model(version_id: ModelVersionId, session: SessionDep) -> ModelVers
     if version is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Model version not found")
     return _model_version_out(version)
+
+
+@app.post(
+    "/import/takeout",
+    tags=["import"],
+    responses={
+        413: {"model": ErrorDetail, "description": "The file is too large"},
+        422: {"model": ErrorDetail, "description": "The file isn't a Takeout watch history"},
+    },
+)
+def import_takeout(
+    file: Annotated[
+        UploadFile,
+        File(description="Takeout `watch-history.json` or `watch-history.html`"),
+    ],
+    session: SessionDep,
+    subscribe_min_watches: Annotated[
+        int | None,
+        Form(ge=1, description="Subscribe to channels watched at least this often; unset: none"),
+    ] = None,
+    max_candidates: Annotated[
+        int,
+        Form(ge=0, le=10_000, description="Most recently watched videos added as candidates"),
+    ] = importer.DEFAULT_MAX_CANDIDATES,
+) -> importer.ImportReport:
+    """Import a Google Takeout YouTube watch history (JSON or HTML).
+
+    Seeds channels, videos and candidates (source `takeout`), and optionally subscribes to
+    often-watched channels. Never creates ratings or watch events. Each entry is counted
+    as imported, removed (deleted or private video), malformed or skipped (e.g. ads).
+    """
+    content = file.file.read(importer.MAX_TAKEOUT_BYTES + 1)
+    if len(content) > importer.MAX_TAKEOUT_BYTES:
+        raise HTTPException(
+            status.HTTP_413_CONTENT_TOO_LARGE,
+            f"The file is larger than {importer.MAX_TAKEOUT_BYTES // (1024 * 1024)} MB",
+        )
+    try:
+        return importer.import_takeout(
+            session,
+            content,
+            subscribe_min_watches=subscribe_min_watches,
+            max_candidates=max_candidates,
+        )
+    except importer.TakeoutFormatError as error:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
