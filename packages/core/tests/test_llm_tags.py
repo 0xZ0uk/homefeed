@@ -33,6 +33,7 @@ from homefeed_core.llm_tags import (
     Tagger,
     TokenUsage,
     get_llm_provider,
+    get_scores,
     get_tags,
     parse_answer,
     store_tags,
@@ -403,6 +404,22 @@ def test_tags_are_cached_per_prompt_version(sessions: sessionmaker[Session]) -> 
     with sessions() as session:
         previous = get_tags(session, [VIDEO.id], prompt_version=TAG_PROMPT_VERSION - 1)
     assert previous == {VIDEO.id: old}
+
+
+def test_scores_fall_back_to_older_compatible_versions(sessions: sessionmaker[Session]) -> None:
+    add_videos(sessions, VIDEO.id, BAIT.id)
+    old = LLMTags("crafts_diy", 0.4, 0.2, 0.0)
+    new = LLMTags("crafts_diy", 0.9, 0.1, 0.0)
+    with sessions.begin() as session:
+        store_tags(session, VIDEO.id, old, model="old", prompt_version=TAG_PROMPT_VERSION - 1)
+        store_tags(session, BAIT.id, old, model="old", prompt_version=TAG_PROMPT_VERSION - 1)
+        store_tags(session, BAIT.id, new, model="new")
+
+    # Until it is retagged, a video keeps its previous answer for the ranker and trainer;
+    # once retagged, the current answer wins.
+    with sessions() as session:
+        assert get_scores(session, [VIDEO.id, BAIT.id]) == {VIDEO.id: old, BAIT.id: new}
+        assert get_tags(session, [VIDEO.id, BAIT.id]) == {BAIT.id: new}
 
 
 def test_unusable_answers_are_recorded_and_retried(sessions: sessionmaker[Session]) -> None:

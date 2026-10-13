@@ -25,8 +25,9 @@ for that video (and retried next run), and an unreachable or refusing provider
 (network error, bad key, rate limit) stops the run until the next one. A provider
 that is enabled without an API key is skipped with a warning (`get_llm_provider`).
 
-The ranker and the trainer read the topic and scores with `get_tags` and hand them to
-the model as features (see homefeed_core.model_features).
+The ranker and the trainer read the topic and scores with `get_scores` (which falls back
+to compatible answers of earlier prompt versions while a bump retags the library) and
+hand them to the model as features (see homefeed_core.model_features).
 """
 
 import json
@@ -51,6 +52,11 @@ logger = logging.getLogger(__name__)
 
 # Version of the tagging prompt and tag scale. Bump on change.
 TAG_PROMPT_VERSION = 2
+# Oldest prompt version whose topic and scores mean the same as the current ones (v2
+# only added specific tags). The ranker and the trainer fall back to answers this old
+# while a version bump retags the library (`get_scores`); raise it when the topic list
+# or a score scale changes.
+SCORES_COMPATIBLE_SINCE = 1
 # Broad topics a video is filed under (one each); "other" catches the rest. Each is a
 # one-hot model feature, so changing the list changes the features too.
 TOPICS = (
@@ -494,6 +500,31 @@ def get_tags(
             """
         ).bindparams(bindparam("ids", expanding=True)),
         {"version": prompt_version, "ids": ids},
+    )
+    return {
+        video_id: LLMTags(topic=topic, depth=depth, clickbait=clickbait, rage_bait=rage_bait)
+        for video_id, topic, depth, clickbait, rage_bait in rows
+    }
+
+
+def get_scores(session: Session, video_ids: Iterable[str]) -> dict[str, LLMTags]:
+    """The newest stored topic and scores by video id, from any prompt version since
+    `SCORES_COMPATIBLE_SINCE`, so videos keep their features while a prompt version
+    bump retags the library. Untagged videos are left out."""
+    ids = list(dict.fromkeys(video_ids))
+    if not ids:
+        return {}
+    rows = session.execute(
+        text(
+            """
+            SELECT video_id, topic, depth, clickbait, rage_bait FROM video_llm_tags AS t
+            WHERE video_id IN :ids AND prompt_version = (
+                SELECT max(prompt_version) FROM video_llm_tags
+                WHERE video_id = t.video_id AND prompt_version BETWEEN :since AND :current
+            )
+            """
+        ).bindparams(bindparam("ids", expanding=True)),
+        {"ids": ids, "since": SCORES_COMPATIBLE_SINCE, "current": TAG_PROMPT_VERSION},
     )
     return {
         video_id: LLMTags(topic=topic, depth=depth, clickbait=clickbait, rage_bait=rage_bait)
