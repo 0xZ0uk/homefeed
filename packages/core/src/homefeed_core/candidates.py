@@ -11,6 +11,8 @@ its own per-channel schedule. Every other source implements `CandidateSource`, a
 fails is logged and skipped without failing the run. Sources:
 - `related` (`RelatedVideosSource`): videos YouTube suggests next to the ones rated
   top tier, with the seed video's id as `source_detail` (for "Related to X (A+)").
+- `external` (`external_sources.ExternalSourcesSource`): YouTube videos linked from
+  due subreddits, RSS feeds and link pages, with the source's label as `source_detail`.
 """
 
 import logging
@@ -202,8 +204,12 @@ def generate(
 
 def default_sources(sessions: sessionmaker[Session] | None = None) -> list[CandidateSource]:
     """The production sources run by the daily feed job."""
+    # Imported here: external_sources builds on this module.
+    from homefeed_core.external_sources import ExternalSourcesSource
+
     sessions = sessions or get_session_factory()
-    return [RelatedVideosSource(sessions, create_gateway(sessions))]
+    gateway = create_gateway(sessions)
+    return [RelatedVideosSource(sessions, gateway), ExternalSourcesSource(sessions, gateway)]
 
 
 def _record_found(

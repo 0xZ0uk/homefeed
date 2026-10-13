@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from homefeed_core import (
     curation,
+    external_sources,
     feeds,
     insights,
     playback,
@@ -913,3 +914,87 @@ def activate_model(version_id: ModelVersionId, session: SessionDep) -> ModelVers
     if version is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Model version not found")
     return _model_version_out(version)
+
+
+class ExternalSourceInput(BaseModel):
+    kind: external_sources.Kind = Field(
+        description="subreddit (its hot posts), rss (an RSS or Atom feed) or page (a web "
+        "page whose links are read)"
+    )
+    url: str = Field(
+        min_length=1,
+        max_length=external_sources.URL_MAX_LENGTH,
+        description='The feed or page URL; for a subreddit, "r/name", "name" or a Reddit link',
+    )
+    schedule: external_sources.Schedule = Field(
+        default=external_sources.DEFAULT_SCHEDULE, description="How often to fetch it"
+    )
+
+
+class ExternalSourceUpdateInput(BaseModel):
+    """Fields to change; omitted fields keep their current value."""
+
+    schedule: external_sources.Schedule | None = None
+
+
+EXTERNAL_SOURCE_NOT_FOUND: dict[int | str, dict[str, Any]] = {
+    404: {"model": ErrorDetail, "description": "No such external source"}
+}
+ExternalSourceId = Annotated[int, Path(ge=1, description="External source id")]
+
+
+@app.get("/external-sources", tags=["external-sources"])
+def list_external_sources(session: SessionDep) -> list[external_sources.ExternalSource]:
+    """All external sources (subreddits, feeds, link pages) with their fetch status."""
+    return external_sources.list_sources(session)
+
+
+@app.post(
+    "/external-sources",
+    tags=["external-sources"],
+    status_code=status.HTTP_201_CREATED,
+    responses={200: {"model": external_sources.ExternalSource, "description": "Already added"}},
+)
+def add_external_source(
+    body: ExternalSourceInput, session: SessionDep, response: Response
+) -> external_sources.ExternalSource:
+    """Add a subreddit, feed or link page; it is fetched on the worker's next check.
+
+    Adding a URL again returns 200 with the existing source. A URL that can't be a source
+    of that kind (including any YouTube link) is a 422 with a string `detail`.
+    """
+    try:
+        source, created = external_sources.add_source(session, body.kind, body.url, body.schedule)
+    except external_sources.InvalidSourceError as error:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
+    if not created:
+        response.status_code = status.HTTP_200_OK
+    return source
+
+
+@app.patch(
+    "/external-sources/{source_id}",
+    tags=["external-sources"],
+    responses=EXTERNAL_SOURCE_NOT_FOUND,
+)
+def update_external_source(
+    source_id: ExternalSourceId, body: ExternalSourceUpdateInput, session: SessionDep
+) -> external_sources.ExternalSource:
+    """Change how often a source is fetched."""
+    source = external_sources.update_source(session, source_id, schedule=body.schedule)
+    if source is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "External source not found")
+    return source
+
+
+@app.delete(
+    "/external-sources/{source_id}",
+    tags=["external-sources"],
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=EXTERNAL_SOURCE_NOT_FOUND,
+)
+def delete_external_source(source_id: ExternalSourceId, session: SessionDep) -> Response:
+    """Remove a source. Videos it already found stay candidates."""
+    if not external_sources.delete_source(session, source_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "External source not found")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

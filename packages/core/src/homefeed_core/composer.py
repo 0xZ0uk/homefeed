@@ -32,6 +32,7 @@ from dataclasses import dataclass, replace
 from types import MappingProxyType
 
 from homefeed_core.candidates import RELATED, SUBSCRIPTION
+from homefeed_core.external_sources import EXTERNAL
 from homefeed_core.grades import Grade, nearest_grade
 from homefeed_core.ranker import ChannelCuration, Curation, ScoredCandidate
 
@@ -265,6 +266,8 @@ def _source_phrase(
     if candidate.source == RELATED:
         seed = candidate.source_detail
         return f"Related to {_describe_video(videos.get(seed) if seed else None)}", seed
+    if candidate.source == EXTERNAL and candidate.source_detail:
+        return f"Linked from {candidate.source_detail}", None
     return f"Found via {candidate.source.replace('_', ' ')}", None
 
 
