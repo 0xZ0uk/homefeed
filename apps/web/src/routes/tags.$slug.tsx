@@ -13,6 +13,7 @@ import {
 import { useEffect, useState, type ReactNode } from "react";
 
 import { AppShell } from "#/components/AppShell";
+import { SubscribeTag } from "#/components/SubscribeTag";
 import { VideoCard } from "#/components/VideoCard";
 import {
   describeVideoCount,
@@ -26,7 +27,8 @@ import { tagQuery } from "#/server/tags";
 /**
  * One tag: its label and a paginated grid of every known video carrying it,
  * newest first, in the feed's card style (watched ones greyed out). An alias
- * redirects to the tag's own slug.
+ * redirects to the tag's own slug. The tag can be subscribed to, which boosts
+ * its videos in the home feed.
  */
 export const Route = createFileRoute("/tags/$slug")({
   validateSearch: (search: Record<string, unknown>): TagParams =>
@@ -87,6 +89,7 @@ function TagPage() {
         <p className="text-sm text-muted-foreground">
           {describeVideoCount(tag.video_count)}
         </p>
+        <SubscribeTag detail={detail} />
       </div>
       {videos.length === 0 ? (
         <p className="py-16 text-center text-muted-foreground">
