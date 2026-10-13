@@ -27,6 +27,7 @@ from homefeed_core import (
     curation,
     external_sources,
     feeds,
+    history,
     importer,
     insights,
     playback,
@@ -198,6 +199,38 @@ def record_watch_event(body: WatchEventInput, session: SessionDep) -> watch_even
     return watch_events.record_watch_event(
         session, body.video_id, body.event_type, body.position, body.duration
     )
+
+
+@app.get("/history", tags=["watching"])
+def search_history(
+    session: SessionDep,
+    q: Annotated[
+        str | None,
+        Query(
+            max_length=history.HISTORY_QUERY_MAX_LENGTH,
+            description="Only videos whose title or channel contains every word",
+        ),
+    ] = None,
+    limit: Annotated[int, Query(ge=1, le=history.MAX_HISTORY_LIMIT)] = (
+        history.DEFAULT_HISTORY_LIMIT
+    ),
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> list[history.HistoryEntry]:
+    """Videos I've played, most recently watched first, each with where I left off."""
+    return history.search_history(session, q, limit=limit, offset=offset)
+
+
+@app.get(
+    "/history/{video_id}",
+    tags=["watching"],
+    responses={404: {"model": ErrorDetail, "description": "The video was never played"}},
+)
+def get_history_entry(video_id: VideoId, session: SessionDep) -> history.HistoryEntry:
+    """A video's history entry; `resume_position` is where the watch page picks up."""
+    entry = history.get_history_entry(session, video_id)
+    if entry is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not in the watch history")
+    return entry
 
 
 class SubscribeInput(BaseModel):
