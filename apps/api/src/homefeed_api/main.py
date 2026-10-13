@@ -37,6 +37,7 @@ from homefeed_core import (
     history,
     importer,
     insights,
+    onboarding,
     playback,
     playlists,
     poller,
@@ -457,6 +458,26 @@ def get_history_entry(video_id: VideoId, session: SessionDep) -> history.History
     if entry is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not in the watch history")
     return entry
+
+
+class OnboardingOut(BaseModel):
+    completed: bool = Field(description="Whether setup was finished or skipped")
+    subscribed_channels: int
+    needed: bool = Field(
+        description="Whether to show first-run setup: not completed and no subscriptions"
+    )
+
+
+@app.get("/onboarding", tags=["onboarding"])
+def get_onboarding(session: SessionDep) -> OnboardingOut:
+    """Whether the first-run setup should be shown."""
+    return OnboardingOut.model_validate(onboarding.get_status(session), from_attributes=True)
+
+
+@app.post("/onboarding/complete", tags=["onboarding"])
+def complete_onboarding(session: SessionDep) -> OnboardingOut:
+    """Mark first-run setup as finished (or skipped). Repeating it changes nothing."""
+    return OnboardingOut.model_validate(onboarding.complete(session), from_attributes=True)
 
 
 class SubscribeInput(BaseModel):
