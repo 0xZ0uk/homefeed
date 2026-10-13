@@ -30,6 +30,7 @@ from homefeed_core import (
     importer,
     insights,
     playback,
+    playlists,
     poller,
     ranking_models,
     ratings,
@@ -661,6 +662,187 @@ def delete_saved_search(search_id: SavedSearchId, session: SessionDep) -> Respon
     """Delete a saved search. Candidates it already found stay."""
     if not saved_searches.delete_saved_search(session, search_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Saved search not found")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+PlaylistName = Annotated[
+    str, Field(min_length=1, max_length=playlists.NAME_MAX_LENGTH, description="Playlist name")
+]
+PlaylistDescription = Annotated[str, Field(max_length=playlists.DESCRIPTION_MAX_LENGTH)]
+
+
+class PlaylistInput(BaseModel):
+    name: PlaylistName
+    description: PlaylistDescription = ""
+
+
+class PlaylistUpdateInput(BaseModel):
+    """Fields to change; omitted fields keep their current value."""
+
+    name: PlaylistName | None = None
+    description: PlaylistDescription | None = None
+
+
+class PlaylistItemInput(BaseModel):
+    position: int | None = Field(
+        default=None, ge=0, description="0-based place to insert at; omitted: at the end"
+    )
+
+
+class PlaylistItemMoveInput(BaseModel):
+    position: int = Field(ge=0, description="0-based place to move to (clamped to the end)")
+
+
+class PlaylistDetail(BaseModel):
+    playlist: playlists.Playlist
+    items: list[playlists.PlaylistItem] = Field(description="The playlist's videos, in order")
+
+
+PLAYLIST_NOT_FOUND: dict[int | str, dict[str, Any]] = {
+    404: {"model": ErrorDetail, "description": "No such playlist"}
+}
+PLAYLIST_NAME_TAKEN: dict[int | str, dict[str, Any]] = {
+    409: {"model": ErrorDetail, "description": "Another playlist has this name"}
+}
+PlaylistId = Annotated[int, Path(ge=1, description="Playlist id")]
+
+
+@app.get("/playlists", tags=["playlists"])
+def list_playlists(
+    session: SessionDep,
+    video_id: Annotated[
+        str | None,
+        Query(
+            pattern=r"^[A-Za-z0-9_-]{11}$",
+            description="Fill each playlist's `contains_video` for this video",
+        ),
+    ] = None,
+) -> list[playlists.Playlist]:
+    """All local playlists, alphabetically by name."""
+    return playlists.list_playlists(session, video_id=video_id)
+
+
+@app.post(
+    "/playlists",
+    tags=["playlists"],
+    status_code=status.HTTP_201_CREATED,
+    responses=PLAYLIST_NAME_TAKEN,
+)
+def create_playlist(body: PlaylistInput, session: SessionDep) -> playlists.Playlist:
+    """Create an empty playlist. A blank name is a 422 with a string `detail`."""
+    try:
+        return playlists.create_playlist(session, body.name, body.description)
+    except playlists.DuplicatePlaylistError as error:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
+
+
+@app.get("/playlists/{playlist_id}", tags=["playlists"], responses=PLAYLIST_NOT_FOUND)
+def get_playlist(playlist_id: PlaylistId, session: SessionDep) -> PlaylistDetail:
+    """A playlist and its videos, in order. Videos whose details aren't stored yet have
+    null titles."""
+    playlist = playlists.get_playlist(session, playlist_id)
+    items = playlists.list_items(session, playlist_id)
+    if playlist is None or items is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Playlist not found")
+    return PlaylistDetail(playlist=playlist, items=items)
+
+
+@app.patch(
+    "/playlists/{playlist_id}",
+    tags=["playlists"],
+    responses={**PLAYLIST_NOT_FOUND, **PLAYLIST_NAME_TAKEN},
+)
+def update_playlist(
+    playlist_id: PlaylistId, body: PlaylistUpdateInput, session: SessionDep
+) -> playlists.Playlist:
+    """Rename a playlist or change its description."""
+    try:
+        playlist = playlists.update_playlist(
+            session, playlist_id, name=body.name, description=body.description
+        )
+    except playlists.DuplicatePlaylistError as error:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
+    if playlist is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Playlist not found")
+    return playlist
+
+
+@app.delete(
+    "/playlists/{playlist_id}",
+    tags=["playlists"],
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=PLAYLIST_NOT_FOUND,
+)
+def delete_playlist(playlist_id: PlaylistId, session: SessionDep) -> Response:
+    """Delete a playlist and its items (the videos themselves stay)."""
+    if not playlists.delete_playlist(session, playlist_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Playlist not found")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.put(
+    "/playlists/{playlist_id}/items/{video_id}",
+    tags=["playlists"],
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        **PLAYLIST_NOT_FOUND,
+        200: {"model": playlists.PlaylistItem, "description": "Already in the playlist"},
+    },
+)
+def add_playlist_item(
+    playlist_id: PlaylistId,
+    video_id: VideoId,
+    session: SessionDep,
+    response: Response,
+    body: PlaylistItemInput | None = None,
+) -> playlists.PlaylistItem:
+    """Add a video to a playlist, at the end or at `position`. Adding a video that is
+    already there returns 200 and leaves it where it is."""
+    try:
+        result = playlists.add_item(
+            session, playlist_id, video_id, position=body.position if body else None
+        )
+    except ValueError as error:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
+    if result is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Playlist not found")
+    item, created = result
+    if not created:
+        response.status_code = status.HTTP_200_OK
+    return item
+
+
+@app.patch(
+    "/playlists/{playlist_id}/items/{video_id}",
+    tags=["playlists"],
+    responses={404: {"model": ErrorDetail, "description": "The video isn't in the playlist"}},
+)
+def move_playlist_item(
+    playlist_id: PlaylistId, video_id: VideoId, body: PlaylistItemMoveInput, session: SessionDep
+) -> playlists.PlaylistItem:
+    """Move a video to another place in its playlist, shifting the videos in between."""
+    item = playlists.move_item(session, playlist_id, video_id, body.position)
+    if item is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Video not in playlist")
+    return item
+
+
+@app.delete(
+    "/playlists/{playlist_id}/items/{video_id}",
+    tags=["playlists"],
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={404: {"model": ErrorDetail, "description": "The video isn't in the playlist"}},
+)
+def remove_playlist_item(
+    playlist_id: PlaylistId, video_id: VideoId, session: SessionDep
+) -> Response:
+    """Take a video out of a playlist."""
+    if not playlists.remove_item(session, playlist_id, video_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Video not in playlist")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

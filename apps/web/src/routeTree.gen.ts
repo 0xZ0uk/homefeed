@@ -20,6 +20,8 @@ import { Route as SearchRouteImport } from './routes/search'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as WatchEventsRouteImport } from './routes/watch-events'
 import { Route as FeedDateRouteImport } from './routes/feed.$date'
+import { Route as PlaylistsIndexRouteImport } from './routes/playlists.index'
+import { Route as PlaylistsPlaylistIdRouteImport } from './routes/playlists.$playlistId'
 import { Route as WatchVideoIdRouteImport } from './routes/watch.$videoId'
 import { Route as VideosVideoIdManifestDotmpdRouteImport } from './routes/videos.$videoId.manifest[.]mpd'
 import { Route as VideosVideoIdMediaItagRouteImport } from './routes/videos.$videoId.media.$itag'
@@ -79,6 +81,16 @@ const FeedDateRoute = FeedDateRouteImport.update({
   path: '/feed/$date',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PlaylistsIndexRoute = PlaylistsIndexRouteImport.update({
+  id: '/playlists/',
+  path: '/playlists/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PlaylistsPlaylistIdRoute = PlaylistsPlaylistIdRouteImport.update({
+  id: '/playlists/$playlistId',
+  path: '/playlists/$playlistId',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const WatchVideoIdRoute = WatchVideoIdRouteImport.update({
   id: '/watch/$videoId',
   path: '/watch/$videoId',
@@ -108,7 +120,9 @@ export interface FileRoutesByFullPath {
   '/settings': typeof SettingsRoute
   '/watch-events': typeof WatchEventsRoute
   '/feed/$date': typeof FeedDateRoute
+  '/playlists/$playlistId': typeof PlaylistsPlaylistIdRoute
   '/watch/$videoId': typeof WatchVideoIdRoute
+  '/playlists/': typeof PlaylistsIndexRoute
   '/videos/$videoId/manifest.mpd': typeof VideosVideoIdManifestDotmpdRoute
   '/videos/$videoId/media/$itag': typeof VideosVideoIdMediaItagRoute
 }
@@ -124,7 +138,9 @@ export interface FileRoutesByTo {
   '/settings': typeof SettingsRoute
   '/watch-events': typeof WatchEventsRoute
   '/feed/$date': typeof FeedDateRoute
+  '/playlists/$playlistId': typeof PlaylistsPlaylistIdRoute
   '/watch/$videoId': typeof WatchVideoIdRoute
+  '/playlists': typeof PlaylistsIndexRoute
   '/videos/$videoId/manifest.mpd': typeof VideosVideoIdManifestDotmpdRoute
   '/videos/$videoId/media/$itag': typeof VideosVideoIdMediaItagRoute
 }
@@ -141,7 +157,9 @@ export interface FileRoutesById {
   '/settings': typeof SettingsRoute
   '/watch-events': typeof WatchEventsRoute
   '/feed/$date': typeof FeedDateRoute
+  '/playlists/$playlistId': typeof PlaylistsPlaylistIdRoute
   '/watch/$videoId': typeof WatchVideoIdRoute
+  '/playlists/': typeof PlaylistsIndexRoute
   '/videos/$videoId/manifest.mpd': typeof VideosVideoIdManifestDotmpdRoute
   '/videos/$videoId/media/$itag': typeof VideosVideoIdMediaItagRoute
 }
@@ -159,7 +177,9 @@ export interface FileRouteTypes {
     | '/settings'
     | '/watch-events'
     | '/feed/$date'
+    | '/playlists/$playlistId'
     | '/watch/$videoId'
+    | '/playlists/'
     | '/videos/$videoId/manifest.mpd'
     | '/videos/$videoId/media/$itag'
   fileRoutesByTo: FileRoutesByTo
@@ -175,7 +195,9 @@ export interface FileRouteTypes {
     | '/settings'
     | '/watch-events'
     | '/feed/$date'
+    | '/playlists/$playlistId'
     | '/watch/$videoId'
+    | '/playlists'
     | '/videos/$videoId/manifest.mpd'
     | '/videos/$videoId/media/$itag'
   id:
@@ -191,7 +213,9 @@ export interface FileRouteTypes {
     | '/settings'
     | '/watch-events'
     | '/feed/$date'
+    | '/playlists/$playlistId'
     | '/watch/$videoId'
+    | '/playlists/'
     | '/videos/$videoId/manifest.mpd'
     | '/videos/$videoId/media/$itag'
   fileRoutesById: FileRoutesById
@@ -208,7 +232,9 @@ export interface RootRouteChildren {
   SettingsRoute: typeof SettingsRoute
   WatchEventsRoute: typeof WatchEventsRoute
   FeedDateRoute: typeof FeedDateRoute
+  PlaylistsPlaylistIdRoute: typeof PlaylistsPlaylistIdRoute
   WatchVideoIdRoute: typeof WatchVideoIdRoute
+  PlaylistsIndexRoute: typeof PlaylistsIndexRoute
   VideosVideoIdManifestDotmpdRoute: typeof VideosVideoIdManifestDotmpdRoute
   VideosVideoIdMediaItagRoute: typeof VideosVideoIdMediaItagRoute
 }
@@ -292,6 +318,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof FeedDateRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/playlists/': {
+      id: '/playlists/'
+      path: '/playlists'
+      fullPath: '/playlists/'
+      preLoaderRoute: typeof PlaylistsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/playlists/$playlistId': {
+      id: '/playlists/$playlistId'
+      path: '/playlists/$playlistId'
+      fullPath: '/playlists/$playlistId'
+      preLoaderRoute: typeof PlaylistsPlaylistIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/watch/$videoId': {
       id: '/watch/$videoId'
       path: '/watch/$videoId'
@@ -328,7 +368,9 @@ const rootRouteChildren: RootRouteChildren = {
   SettingsRoute: SettingsRoute,
   WatchEventsRoute: WatchEventsRoute,
   FeedDateRoute: FeedDateRoute,
+  PlaylistsPlaylistIdRoute: PlaylistsPlaylistIdRoute,
   WatchVideoIdRoute: WatchVideoIdRoute,
+  PlaylistsIndexRoute: PlaylistsIndexRoute,
   VideosVideoIdManifestDotmpdRoute: VideosVideoIdManifestDotmpdRoute,
   VideosVideoIdMediaItagRoute: VideosVideoIdMediaItagRoute,
 }

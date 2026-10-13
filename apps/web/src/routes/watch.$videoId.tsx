@@ -12,6 +12,7 @@ import {
 import { useEffect, type ReactNode } from "react";
 
 import { AppHeader } from "#/components/AppHeader";
+import { SaveToPlaylist } from "#/components/SaveToPlaylist";
 import { WatchAndRate } from "#/components/WatchAndRate";
 import { formatDuration } from "#/lib/format";
 import { showsImages } from "#/lib/display";
@@ -84,6 +85,7 @@ function Watch() {
             </span>
           )}
         </p>
+        <SaveToPlaylist videoId={video.id} />
         {video.is_stale && (
           <p className="text-sm text-gray-500">
             YouTube couldn't be reached; showing saved details.
