@@ -42,6 +42,7 @@ from typing import Literal, cast
 from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
+from homefeed_core.curation import relink_tag_topic
 from homefeed_core.embeddings import Embedding, EmbeddingProvider, serialize_embedding
 from homefeed_core.gateway.events import format_timestamp
 
@@ -772,6 +773,9 @@ def merge_tags(
     Spellings: the source's slug and all its aliases become 'user' aliases of the target,
     so they resolve to it from now on, before any embedding match.
 
+    Subscriptions: the source's tag-backed topic moves to the target, unless the target
+    has one already, which stands (`curation.relink_tag_topic`).
+
     Video links move to the target. A video linked to both keeps one link, by these
     rules in order:
     - a manual link (added by hand, not removed) wins: the user said the video is about it;
@@ -792,8 +796,8 @@ def merge_tags(
         {"source": source.id, "target": target.id},
     )
     _put_user_alias(session, source.slug, target.id, timestamp)
-    # #53: re-link topics from source to target here (UPDATE topics SET tag_id = :target
-    # WHERE tag_id = :source)
+    # The source's subscription follows it (deleting the tag would cascade it away).
+    relink_tag_topic(session, source.id, target.id)
     rows = session.execute(
         text(
             """

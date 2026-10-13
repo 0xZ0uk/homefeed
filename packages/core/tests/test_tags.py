@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
+from homefeed_core.curation import get_topic, subscribe_tag, topic_for_tag
 from homefeed_core.db import open_database
 from homefeed_core.embeddings import StubEmbeddingProvider
 from homefeed_core.tags import (
@@ -676,6 +677,28 @@ def test_merge_moves_spellings_and_links(sessions: sessionmaker[Session]) -> Non
         assert links(session, VIDEO) == [("javascript", "llm", 0.5, None, False)]
         assert resolve_tag(session, "node") == js
         assert resolve_tag(session, "nodejs") == js
+
+
+def test_merge_moves_the_subscription_unless_the_target_has_one(
+    sessions: sessionmaker[Session],
+) -> None:
+    embedder = StubEmbeddingProvider()
+    with sessions.begin() as session:
+        rust, cargo, ferris = (resolve_tag(session, label) for label in ("rust", "cargo", "ferris"))
+        assert rust is not None and cargo is not None and ferris is not None
+        kept, _ = subscribe_tag(session, embedder, rust, weight=0.3)
+        dropped, _ = subscribe_tag(session, embedder, cargo, weight=-0.5)
+
+        # Both have a topic: the target's stands, the source's goes.
+        merge_tags(session, cargo.id, rust.id)
+        topic = topic_for_tag(session, rust.id)
+        assert topic is not None and topic.id == kept.id and topic.weight == 0.3
+        assert get_topic(session, dropped.id) is None
+
+        # Only the source has one: it follows to the target.
+        merge_tags(session, rust.id, ferris.id)
+        topic = topic_for_tag(session, ferris.id)
+        assert topic is not None and topic.id == kept.id
 
 
 def test_merge_keeps_one_link_per_video(sessions: sessionmaker[Session]) -> None:
