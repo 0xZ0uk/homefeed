@@ -147,12 +147,11 @@ class TagDiscoverySource:
             muted = set(
                 session.execute(text("SELECT channel_id FROM channel_prefs WHERE muted")).scalars()
             )
+            known = set(session.execute(text("SELECT id FROM videos")).scalars())
         found: list[FoundVideo] = []
         outcomes: list[SearchOutcome] = []
         taken: set[str] = set()
         for tag, remaining in todo:
-            with self._sessions() as session:
-                known = set(session.execute(text("SELECT id FROM videos")).scalars())
             outcome = run_search(
                 self._gateway,
                 tag.label,
