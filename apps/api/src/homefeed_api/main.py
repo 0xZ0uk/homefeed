@@ -662,6 +662,11 @@ class TopicUpdateInput(BaseModel):
     weight: TopicWeight | None = None
     decay: bool | None = None
     match_mode: TopicMatchMode | None = None
+    hide: bool | None = Field(
+        default=None,
+        description="Drop the tag's videos from the feed. Only a tag topic with weight -1 "
+        "can turn it on (422 otherwise); setting any other weight turns it off.",
+    )
 
 
 TOPIC_NOT_FOUND: dict[int | str, dict[str, Any]] = {
@@ -726,6 +731,7 @@ def update_topic(
             weight=body.weight,
             decay=body.decay,
             match_mode=body.match_mode,
+            hide=body.hide,
         )
     except curation.DuplicateTopicError as error:
         raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
@@ -2022,6 +2028,7 @@ class TagTopic(BaseModel):
     effective_weight: float = Field(description="The weight now, after decay")
     decay: bool
     match_mode: curation.MatchMode
+    hide: bool = Field(description="Videos with the tag are dropped from the feed")
 
 
 class TagDetail(BaseModel):
@@ -2094,6 +2101,7 @@ def _tag_topic(session: Session, tag_id: int) -> TagTopic | None:
         effective_weight=topic.effective_weight,
         decay=topic.decay,
         match_mode=topic.match_mode,
+        hide=topic.hide,
     )
 
 
@@ -2124,4 +2132,34 @@ def unsubscribe_tag(slug: TagSlug, session: SessionDep) -> Response:
     tag = tags.resolve_slug(session, slug)
     if tag is None or not curation.unsubscribe_tag(session, tag.id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not subscribed to this tag")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.post(
+    "/tags/{slug}/mute",
+    tags=["tags"],
+    responses={404: {"model": ErrorDetail, "description": "No such tag"}},
+)
+def mute_tag(slug: TagSlug, session: SessionDep, embedder: EmbedderDep) -> curation.Topic:
+    """Mute a tag: its videos rank lower. Makes a tag-backed topic with weight -0.5, or
+    flips an existing subscription to -0.5; a tag that is already muted keeps its weight.
+    Change the weight, or hide the videos at -1, with `PATCH /topics/{id}`."""
+    tag = tags.resolve_slug(session, slug)
+    if tag is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such tag")
+    return curation.mute_tag(session, embedder, tag)
+
+
+@app.delete(
+    "/tags/{slug}/mute",
+    tags=["tags"],
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={404: {"model": ErrorDetail, "description": "No such tag, or not muted"}},
+)
+def unmute_tag(slug: TagSlug, session: SessionDep) -> Response:
+    """Unmute a tag, deleting its topic. A tag with a positive weight is a subscription,
+    not a mute: that is a 404 (use `DELETE /tags/{slug}/subscribe`)."""
+    tag = tags.resolve_slug(session, slug)
+    if tag is None or not curation.unmute_tag(session, tag.id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not muting this tag")
     return Response(status_code=status.HTTP_204_NO_CONTENT)

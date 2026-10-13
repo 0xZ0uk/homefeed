@@ -5,15 +5,17 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Tag } from "lucide-react";
+import { EyeOff, Tag } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
 import { Button } from "#/components/ui/button";
+import { HideTagCheckbox } from "#/components/HideTagCheckbox";
 import { WeightSlider } from "#/components/WeightSlider";
 import {
   HALF_LIFE_DAYS,
   MATCH_MODES,
   decayNote,
+  isMuted,
   matchModeLabel,
 } from "#/lib/topics";
 import {
@@ -246,6 +248,12 @@ function TopicRow({ topic }: { topic: Topic }) {
             <Tag className="size-3.5" aria-hidden="true" />
             {topic.tag_label}
           </Link>
+          {isMuted(topic) && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-destructive/10 px-3 py-1 text-destructive">
+              <EyeOff className="size-3.5" aria-hidden="true" />
+              {topic.hide ? "Muted, hidden from feed" : "Muted"}
+            </span>
+          )}
           <label className="flex items-center gap-2">
             <span className="font-medium">Matches</span>
             <select
@@ -280,6 +288,15 @@ function TopicRow({ topic }: { topic: Topic }) {
         onChange={setWeight}
         onCommit={commitWeight}
       />
+      {topic.tag_slug && isMuted(topic) && (
+        <HideTagCheckbox
+          id={`topic-hide-${topic.id}`}
+          weight={topic.weight}
+          checked={topic.hide}
+          disabled={busy}
+          onChange={(hide) => update.mutate({ hide })}
+        />
+      )}
       <DecayCheckbox
         checked={topic.decay}
         disabled={busy}

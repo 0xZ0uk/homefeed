@@ -6,6 +6,7 @@ import {
   decayNote,
   formatWeight,
   matchModeLabel,
+  mutedTags,
   subscribedTags,
   weightEffect,
 } from "./topics";
@@ -85,6 +86,23 @@ describe("matchModeLabel", () => {
       "Similar videos",
       "Tagged videos",
       "Similar or tagged",
+    ]);
+  });
+});
+
+describe("mutedTags", () => {
+  it("lists tag-backed topics with a negative weight, alphabetically", () => {
+    expect(
+      mutedTags([
+        { weight: -0.5, tag_slug: "rust", tag_label: "Rust" },
+        { weight: -1 }, // no tag
+        { weight: 0, tag_slug: "go", tag_label: "Go" },
+        { weight: 0.5, tag_slug: "ai", tag_label: "AI" },
+        { weight: -0.1, tag_slug: "drama", tag_label: "Drama" },
+      ]),
+    ).toEqual([
+      { slug: "drama", label: "Drama" },
+      { slug: "rust", label: "Rust" },
     ]);
   });
 });

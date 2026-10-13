@@ -5,6 +5,7 @@ import {
   ChartLine,
   Compass,
   Cpu,
+  EyeOff,
   History,
   House,
   ListVideo,
@@ -33,7 +34,7 @@ import {
   SheetDescription,
   SheetTitle,
 } from "#/components/ui/sheet";
-import { subscribedTags } from "#/lib/topics";
+import { mutedTags, subscribedTags } from "#/lib/topics";
 import { cn } from "#/lib/utils";
 import { topicsQuery } from "#/server/topics";
 
@@ -260,10 +261,11 @@ function MastheadSearch() {
 }
 
 /** The full-width guide: each section's links with icon and label, then the
- * tags you subscribe to. */
+ * tags you subscribe to and, below them, the ones you muted. */
 function Guide({ onNavigate }: { onNavigate?: () => void }) {
   const { data: topics } = useQuery(topicsQuery);
   const tags = subscribedTags(topics ?? []);
+  const muted = mutedTags(topics ?? []);
 
   return (
     <nav aria-label="Main" className="flex flex-col px-3 pb-6">
@@ -298,6 +300,27 @@ function Guide({ onNavigate }: { onNavigate?: () => void }) {
                   className="group flex h-10 items-center gap-6 rounded-lg px-3 text-sm outline-none hover:bg-secondary focus-visible:ring-3 focus-visible:ring-ring/50 aria-[current=page]:bg-secondary aria-[current=page]:font-medium"
                 >
                   <Tag className="size-5 shrink-0 group-aria-[current=page]:stroke-[2.5]" />
+                  <span className="min-w-0 truncate">{label}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {muted.length > 0 && (
+        <div className="flex flex-col">
+          <Separator className="my-3" />
+          <h2 className="px-3 py-1.5 text-base font-medium">Muted tags</h2>
+          <ul aria-label="Muted tags" className="flex flex-col">
+            {muted.map(({ slug, label }) => (
+              <li key={slug}>
+                <Link
+                  to="/tags/$slug"
+                  params={{ slug }}
+                  onClick={onNavigate}
+                  className="group flex h-10 items-center gap-6 rounded-lg px-3 text-sm text-muted-foreground outline-none hover:bg-secondary focus-visible:ring-3 focus-visible:ring-ring/50 aria-[current=page]:bg-secondary aria-[current=page]:font-medium"
+                >
+                  <EyeOff className="size-5 shrink-0 group-aria-[current=page]:stroke-[2.5]" />
                   <span className="min-w-0 truncate">{label}</span>
                 </Link>
               </li>

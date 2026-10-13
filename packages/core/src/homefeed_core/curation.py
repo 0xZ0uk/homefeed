@@ -24,6 +24,13 @@ stronger of the two; see `ranker.topic_boosts`). A tag-backed topic's descriptio
 optional and defaults to the tag's label, which is embedded like any description, so the
 mode can be switched at any time. Deleting the tag deletes its topic (ON DELETE CASCADE).
 
+Muting a tag (`mute_tag`) is the same topic with a negative weight (`MUTE_WEIGHT`), so its
+videos rank lower and the breakdown shows the negative term; `unmute_tag` deletes it. A
+muted tag topic at weight -1 can also set `hide`, which makes the ranker drop every video
+carrying the tag, like a keyword mute. `hide` is tied to the stored weight (not the decayed
+one): it stays on while the weight is -1, whatever the decay, and is cleared by any change
+of the weight to another value, so a raised weight never keeps hiding.
+
 Topic descriptions are embedded when they are saved, with the provider the caller passes
 (the API's is loaded on its first use, so it only loads the model once a topic is saved).
 The worker re-embeds topics after an `EMBEDDING_MODEL` change with
@@ -68,6 +75,10 @@ TOPIC_NAME_MAX_LENGTH = 60
 TOPIC_DESCRIPTION_MAX_LENGTH = 500
 # The weight of a topic made by subscribing to a tag.
 SUBSCRIBE_WEIGHT = 0.5
+# The weight of a topic made by muting a tag, and the one an existing subscription gets.
+MUTE_WEIGHT = -0.5
+# The only weight at which a tag topic can hide its videos from the feed.
+HIDE_WEIGHT = -1.0
 MatchMode = Literal["embedding", "tag", "both"]
 MATCH_MODES: tuple[MatchMode, ...] = get_args(MatchMode)
 # With decay on, a topic's weight halves every this many days unless reaffirmed.
@@ -278,6 +289,9 @@ class Topic:
     weight: float  # the slider, in [-1, 1]
     decay: bool
     match_mode: MatchMode
+    # Drop the tag's videos from the feed instead of only ranking them down. Only possible
+    # for a tag topic at weight -1; changing the weight to anything else clears it.
+    hide: bool
     tag_id: int | None  # the tag this topic is about (and, with it, tag_slug and tag_label)
     tag_slug: str | None
     tag_label: str | None
@@ -299,6 +313,7 @@ class TopicVector:
     embedding: Embedding
     match_mode: MatchMode = "embedding"
     tag_id: int | None = None
+    hide: bool = False  # the ranker drops videos carrying `tag_id`
 
 
 def decayed_weight(weight: float, *, decay: bool, reaffirmed_at: datetime, now: datetime) -> float:
@@ -348,7 +363,7 @@ def _check_weight(weight: float) -> float:
 
 _TOPIC_SELECT = """
     SELECT p.id, p.name, p.description, p.weight, p.decay, p.reaffirmed_at, p.created_at,
-           p.updated_at, p.match_mode, p.tag_id, t.slug, t.label
+           p.updated_at, p.match_mode, p.tag_id, t.slug, t.label, p.hide
     FROM topics AS p LEFT JOIN tags AS t ON t.id = p.tag_id
 """
 
@@ -446,6 +461,7 @@ def update_topic(
     weight: float | None = None,
     decay: bool | None = None,
     match_mode: MatchMode | None = None,
+    hide: bool | None = None,
     now: datetime | None = None,
 ) -> Topic | None:
     """Change the given fields (`None` leaves one as is). Returns `None` if there is no
@@ -454,14 +470,19 @@ def update_topic(
     A changed description is embedded again with `embedder`. Setting the weight, or
     turning decay on, reaffirms the topic (restarts its decay). The tag of a topic cannot
     change. Raises like `add_topic`.
+
+    `hide` can only be turned on for a tag topic whose weight is -1 (after this update),
+    else `ValueError`. Setting the weight to anything but -1 turns it off, unless the same
+    call sets `hide`.
     """
     now = now or datetime.now(UTC)
     row = session.execute(
-        text("SELECT description, decay, tag_id FROM topics WHERE id = :id"), {"id": topic_id}
+        text("SELECT description, decay, tag_id, weight, hide FROM topics WHERE id = :id"),
+        {"id": topic_id},
     ).one_or_none()
     if row is None:
         return None
-    old_description, old_decay, tag_id = row
+    old_description, old_decay, tag_id, old_weight, old_hide = row
     changes: dict[str, object] = {}
     if name is not None:
         name = normalize_topic_name(name)
@@ -479,6 +500,16 @@ def update_topic(
         changes["match_mode"] = _check_match_mode(match_mode, tag)
     if weight is not None:
         changes["weight"] = _check_weight(weight)
+    new_weight = changes.get("weight", old_weight)
+    new_hide = bool(old_hide) if hide is None else hide
+    if new_hide and new_weight != HIDE_WEIGHT:
+        if hide:
+            raise ValueError("Only a topic with weight -1 can hide its videos")
+        new_hide = False
+    if new_hide and tag_id is None:
+        raise ValueError("Only a tag topic can hide its videos")
+    if new_hide != bool(old_hide):
+        changes["hide"] = int(new_hide)
     if decay is not None:
         changes["decay"] = int(decay)
     if weight is not None or (decay and not old_decay):
@@ -517,7 +548,7 @@ def topic_vectors(session: Session, *, now: datetime | None = None) -> list[Topi
     rows = session.execute(
         text(
             """
-            SELECT name, weight, decay, reaffirmed_at, embedding, match_mode, tag_id
+            SELECT name, weight, decay, reaffirmed_at, embedding, match_mode, tag_id, hide
             FROM topics ORDER BY id
             """
         )
@@ -531,8 +562,9 @@ def topic_vectors(session: Session, *, now: datetime | None = None) -> list[Topi
             embedding=deserialize_embedding(blob),
             match_mode=cast(MatchMode, match_mode),
             tag_id=tag_id,
+            hide=bool(hide),
         )
-        for name, weight, decay, reaffirmed, blob, match_mode, tag_id in rows
+        for name, weight, decay, reaffirmed, blob, match_mode, tag_id, hide in rows
     ]
 
 
@@ -564,6 +596,33 @@ def unsubscribe_tag(session: Session, tag_id: int) -> bool:
     """Delete the tag's topic. Returns whether the tag was subscribed."""
     deleted = session.execute(
         text("DELETE FROM topics WHERE tag_id = :tag_id RETURNING id"), {"tag_id": tag_id}
+    ).first()
+    return deleted is not None
+
+
+def mute_tag(
+    session: Session,
+    embedder: EmbeddingProvider,
+    tag: "Tag",
+    *,
+    now: datetime | None = None,
+) -> Topic:
+    """Mute `tag`: its topic gets a negative weight, so its videos rank lower. Without a
+    topic one is made with weight `MUTE_WEIGHT`; a subscription (weight >= 0) is flipped to
+    `MUTE_WEIGHT`; a topic that is already negative is left as it is."""
+    topic, created = subscribe_tag(session, embedder, tag, weight=MUTE_WEIGHT, now=now)
+    if created or topic.weight < 0:
+        return topic
+    updated = update_topic(session, embedder, topic.id, weight=MUTE_WEIGHT, now=now)
+    assert updated is not None
+    return updated
+
+
+def unmute_tag(session: Session, tag_id: int) -> bool:
+    """Delete the tag's topic if it is muted (negative weight). Returns whether it was."""
+    deleted = session.execute(
+        text("DELETE FROM topics WHERE tag_id = :tag_id AND weight < 0 RETURNING id"),
+        {"tag_id": tag_id},
     ).first()
     return deleted is not None
 
@@ -660,6 +719,7 @@ def _topic(row: Sequence[Any], now: datetime) -> Topic:
         tag_id,
         tag_slug,
         tag_label,
+        hide,
     ) = row
     return Topic(
         id=topic_id,
@@ -668,6 +728,7 @@ def _topic(row: Sequence[Any], now: datetime) -> Topic:
         weight=weight,
         decay=bool(decay),
         match_mode=match_mode,
+        hide=bool(hide),
         tag_id=tag_id,
         tag_slug=tag_slug,
         tag_label=tag_label,

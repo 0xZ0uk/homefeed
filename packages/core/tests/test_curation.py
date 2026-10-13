@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from homefeed_core.curation import (
     KEYWORD_MAX_LENGTH,
+    MUTE_WEIGHT,
     PRIOR_VALUES,
     PRIORS,
     TOPIC_DESCRIPTION_MAX_LENGTH,
@@ -28,6 +29,7 @@ from homefeed_core.curation import (
     list_channels,
     list_keyword_mutes,
     list_topics,
+    mute_tag,
     muted_keywords,
     reaffirm_topic,
     refresh_topic_embeddings,
@@ -37,6 +39,7 @@ from homefeed_core.curation import (
     subscribed_channel_ids,
     topic_for_tag,
     topic_vectors,
+    unmute_tag,
     unsubscribe,
     unsubscribe_tag,
     update_channel,
@@ -560,3 +563,63 @@ def test_relink_tag_topic_follows_a_merge(
         relink_tag_topic(session, other.id, new.id)  # both have one: the target's stands
         assert topic_for_tag(session, other.id) is None
         assert topic_for_tag(session, new.id) == moved
+
+
+def test_mute_tag_makes_a_negative_topic_or_flips_a_subscription(
+    sessions: sessionmaker[Session], embedder: StubEmbeddingProvider
+) -> None:
+    with sessions.begin() as session:
+        rust, go = make_tag(session, "rust"), make_tag(session, "go")
+        muted = mute_tag(session, embedder, rust, now=NOW)
+        subscribe_tag(session, embedder, go, now=NOW)
+        flipped = mute_tag(session, embedder, go, now=NOW)
+        update_topic(session, embedder, muted.id, weight=-0.9, now=NOW)
+        kept = mute_tag(session, embedder, rust, now=NOW)  # already muted: left alone
+
+        assert (muted.weight, muted.match_mode, muted.hide) == (MUTE_WEIGHT, "tag", False)
+        assert (flipped.weight, flipped.tag_id) == (MUTE_WEIGHT, go.id)
+        assert kept.weight == -0.9
+        assert unmute_tag(session, rust.id) is True
+        assert unmute_tag(session, rust.id) is False
+        assert topic_for_tag(session, rust.id) is None
+
+
+def test_unmute_leaves_subscriptions_alone(
+    sessions: sessionmaker[Session], embedder: StubEmbeddingProvider
+) -> None:
+    with sessions.begin() as session:
+        rust = make_tag(session, "rust")
+        subscribe_tag(session, embedder, rust, now=NOW)
+
+        assert unmute_tag(session, rust.id) is False
+        assert topic_for_tag(session, rust.id) is not None
+
+
+def test_hide_needs_a_tag_topic_at_weight_minus_one(
+    sessions: sessionmaker[Session], embedder: StubEmbeddingProvider
+) -> None:
+    with sessions.begin() as session:
+        rust = make_tag(session, "rust")
+        plain = add_topic(session, embedder, name="plain", description="plain", weight=-1)
+        tagged = mute_tag(session, embedder, rust, now=NOW)
+
+        with pytest.raises(ValueError, match="weight -1"):
+            update_topic(session, embedder, tagged.id, hide=True)  # weight is -0.5
+        with pytest.raises(ValueError, match="tag topic"):
+            update_topic(session, embedder, plain.id, hide=True)
+        with pytest.raises(ValueError, match="weight -1"):
+            update_topic(session, embedder, tagged.id, weight=0.2, hide=True)
+
+        hidden = update_topic(session, embedder, tagged.id, weight=-1, hide=True, now=NOW)
+        assert hidden is not None and hidden.hide
+        assert [v.hide for v in topic_vectors(session, now=NOW) if v.tag_id] == [True]
+        # Other changes keep it; so does setting -1 again.
+        renamed = update_topic(session, embedder, tagged.id, name="renamed", weight=-1)
+        assert renamed is not None and renamed.hide
+        # Any other weight clears it, and it stays off when the weight returns to -1.
+        raised = update_topic(session, embedder, tagged.id, weight=-0.9, now=NOW)
+        assert raised is not None and not raised.hide
+        back = update_topic(session, embedder, tagged.id, weight=-1, now=NOW)
+        assert back is not None and not back.hide
+        shown = update_topic(session, embedder, tagged.id, hide=False)
+        assert shown is not None and not shown.hide

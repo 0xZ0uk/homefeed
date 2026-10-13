@@ -583,3 +583,38 @@ def test_rank_adds_tag_boosts_and_parts_sum_to_final() -> None:
         b = item.breakdown
         assert math.isclose(item.score, b.channel + sum(b.topics.values()))
         assert math.isclose(b.final, item.score)
+
+
+def hiding_topic(*, hide: bool = True, tag_id: int = 7) -> TopicVector:
+    return TopicVector("rust", -1.0, unit(0), match_mode="tag", tag_id=tag_id, hide=hide)  # type: ignore[arg-type]
+
+
+def test_hide_drops_videos_carrying_the_tag() -> None:
+    videos = [candidate("hidden"), candidate("other-tag"), candidate("untagged")]
+    tags = {"hidden": {7: 0.3}, "other-tag": {8: 1.0}}
+
+    scored = rank(videos, curation={}, history=NO_HISTORY, topics=[hiding_topic()], video_tags=tags)
+
+    assert {item.candidate.video_id for item in scored} == {"other-tag", "untagged"}
+
+
+def test_a_muted_tag_without_hide_only_pushes_videos_down() -> None:
+    videos = [candidate("tagged"), candidate("plain")]
+    tags = {"tagged": {7: 1.0}}
+
+    scored = rank(
+        videos, curation={}, history=NO_HISTORY, topics=[hiding_topic(hide=False)], video_tags=tags
+    )
+
+    assert [item.candidate.video_id for item in scored] == ["plain", "tagged"]
+    assert scored[1].breakdown.topics == {"rust": pytest.approx(-1.0)}
+    assert scored[0].breakdown.topics == {}
+
+
+def test_filter_reason_names_a_hidden_tag() -> None:
+    reason = filter_reason(
+        candidate(), curation={}, history=NO_HISTORY, hidden_tags={7}, tag_ids=[3, 7]
+    )
+
+    assert reason == FilterReason.HIDDEN_TAG
+    assert filter_reason(candidate(), curation={}, history=NO_HISTORY, hidden_tags={7}) is None

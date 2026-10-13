@@ -38,6 +38,8 @@ filtering them out would empty the feed. Shorts are still caught through `is_sho
 (RSS marks them by their /shorts/ link) and, once known, a duration under 60 seconds.
 
 Keyword mutes are matched against the title and description (see `KeywordMutes`).
+Tag-backed topics with `hide` set drop every video that carries their tag (a link that is
+not removed; any confidence), so `video_tags` must cover those topics' tags.
 
 LLM tags (topic, depth, clickbait, rage-bait; see homefeed_core.llm_tags) are passed
 to the model with the other features. They add no rules-based term: the model learns
@@ -79,6 +81,7 @@ class FilterReason(StrEnum):
     TOO_LONG = "too_long"
     MUTED_CHANNEL = "muted_channel"
     MUTED_KEYWORD = "muted_keyword"
+    HIDDEN_TAG = "hidden_tag"
     WATCHED = "watched"
     DISMISSED = "dismissed"
 
@@ -387,8 +390,11 @@ def filter_reason(
     history: History,
     bounds: DurationBounds = NO_BOUNDS,
     keyword_mutes: KeywordMutes = NO_KEYWORD_MUTES,
+    hidden_tags: Collection[int] = (),
+    tag_ids: Iterable[int] = (),
 ) -> FilterReason | None:
-    """Why the candidate is dropped before scoring, or `None` if it passes."""
+    """Why the candidate is dropped before scoring, or `None` if it passes. `tag_ids` are
+    the candidate's tags, matched against `hidden_tags`."""
     duration = candidate.duration_seconds
     if candidate.is_short or (duration is not None and duration < SHORT_MAX_SECONDS):
         return FilterReason.SHORT
@@ -402,6 +408,8 @@ def filter_reason(
         return FilterReason.MUTED_CHANNEL
     if keyword_mutes.matches(candidate.title, candidate.description):
         return FilterReason.MUTED_KEYWORD
+    if hidden_tags and any(tag_id in hidden_tags for tag_id in tag_ids):
+        return FilterReason.HIDDEN_TAG
     if candidate.video_id in history.watched:
         return FilterReason.WATCHED
     if candidate.video_id in history.dismissed:
@@ -431,6 +439,7 @@ def rank(
     removed ones) as tag id to confidence, for tag-matched topics."""
     embeddings = embeddings or {}
     video_tags = video_tags or {}
+    hidden_tags = {t.tag_id for t in topics if t.hide and t.tag_id is not None}
     llm_tags = llm_tags or {}
     blend = alpha(history.n_ratings, has_model=model is not None)
     top_tier, bottom_tier = _normalized(rated_tiers.top), _normalized(rated_tiers.bottom)
@@ -443,6 +452,8 @@ def rank(
             history=history,
             bounds=bounds,
             keyword_mutes=keyword_mutes,
+            hidden_tags=hidden_tags,
+            tag_ids=video_tags.get(candidate.video_id, ()),
         ):
             continue
         channel_id = candidate.channel_id

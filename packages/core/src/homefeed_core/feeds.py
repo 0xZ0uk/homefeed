@@ -210,8 +210,8 @@ def _tag_confidences(
     session: Session, topics: Sequence[curation_prefs.TopicVector], video_ids: Sequence[str]
 ) -> dict[str, dict[int, float]]:
     """For tag-matched topics: each video's tags as tag id to confidence. Empty (and no
-    query) when no topic matches by tag."""
-    if not any(topic.match_mode != "embedding" for topic in topics):
+    query) when no topic matches by tag or hides one."""
+    if not any(topic.match_mode != "embedding" or topic.hide for topic in topics):
         return {}
     return {
         video_id: {tag.tag_id: tag.confidence for tag in video_tags}

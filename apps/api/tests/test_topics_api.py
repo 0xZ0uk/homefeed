@@ -66,6 +66,7 @@ def test_create_and_list(client: TestClient, embedder: StubEmbeddingProvider) ->
         "tag_id": None,
         "tag_slug": None,
         "tag_label": None,
+        "hide": False,
     }
     assert drama["decay"] is True
     assert drama["effective_weight"] == pytest.approx(-1.0)
@@ -180,6 +181,7 @@ def test_subscribe_creates_a_tag_backed_topic_and_shows_on_the_tag_page(
         "effective_weight": 0.5,
         "decay": False,
         "match_mode": "tag",
+        "hide": False,
     }
     assert [t["id"] for t in client.get("/topics").json()] == [topic["id"]]
 
@@ -193,6 +195,7 @@ def test_subscribe_creates_a_tag_backed_topic_and_shows_on_the_tag_page(
         "effective_weight": pytest.approx(-0.25),
         "decay": True,
         "match_mode": "both",
+        "hide": False,
     }
 
     assert client.delete("/tags/rust/subscribe").status_code == 204
@@ -240,3 +243,47 @@ def test_topic_validation_for_tags_and_modes(client: TestClient) -> None:
     ]:
         assert client.post("/topics", json=body).status_code == 422, body
     assert client.patch(f"/topics/{plain['id']}", json={"match_mode": "both"}).status_code == 422
+
+
+def test_mute_and_unmute_a_tag(client: TestClient) -> None:
+    make_tag()
+
+    topic = client.post("/tags/rust/mute")
+
+    assert topic.status_code == 200
+    assert (topic.json()["weight"], topic.json()["match_mode"]) == (-0.5, "tag")
+    assert client.post("/tags/rust/mute").json()["id"] == topic.json()["id"]  # idempotent
+    assert client.get("/tags/rust").json()["topic"]["weight"] == -0.5
+
+    assert client.delete("/tags/rust/mute").status_code == 204
+    assert client.get("/tags/rust").json()["topic"] is None
+    assert client.delete("/tags/rust/mute").status_code == 404
+    assert client.post("/tags/nope/mute").status_code == 404
+    assert client.delete("/tags/nope/mute").status_code == 404
+
+
+def test_muting_flips_a_subscription_and_unmute_ignores_subscriptions(
+    client: TestClient,
+) -> None:
+    make_tag()
+    subscribed = client.post("/tags/rust/subscribe").json()
+
+    assert client.delete("/tags/rust/mute").status_code == 404  # a subscription, not a mute
+    muted = client.post("/tags/rust/mute").json()
+
+    assert muted["id"] == subscribed["id"] and muted["weight"] == -0.5
+
+
+def test_hide_a_muted_tag_at_weight_minus_one(client: TestClient) -> None:
+    make_tag()
+    plain = create(client)
+    topic = client.post("/tags/rust/mute").json()
+
+    assert client.patch(f"/topics/{topic['id']}", json={"hide": True}).status_code == 422
+    assert client.patch(f"/topics/{plain['id']}", json={"hide": True}).status_code == 422
+    hidden = client.patch(f"/topics/{topic['id']}", json={"weight": -1, "hide": True})
+    assert hidden.status_code == 200 and hidden.json()["hide"] is True
+    assert client.get("/tags/rust").json()["topic"]["hide"] is True
+
+    raised = client.patch(f"/topics/{topic['id']}", json={"weight": -0.4})
+    assert raised.json()["hide"] is False

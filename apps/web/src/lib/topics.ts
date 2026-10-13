@@ -80,3 +80,29 @@ export function subscribedTags(
     )
     .sort((a, b) => a.label.localeCompare(b.label));
 }
+
+/** Whether a topic suppresses its videos (a negative weight): a muted tag when
+ * the topic is backed by one. */
+export function isMuted(topic: { weight: number }): boolean {
+  return topic.weight < 0;
+}
+
+/** The weight at which a muted tag can hide its videos from the feed. */
+export const HIDE_WEIGHT = -1;
+
+/** The tags the user has muted (a negative weight), alphabetically. */
+export function mutedTags(
+  topics: ReadonlyArray<{
+    weight: number;
+    tag_slug?: string | null;
+    tag_label?: string | null;
+  }>,
+): SubscribedTag[] {
+  return topics
+    .flatMap((topic) =>
+      topic.tag_slug && isMuted(topic)
+        ? [{ slug: topic.tag_slug, label: topic.tag_label ?? topic.tag_slug }]
+        : [],
+    )
+    .sort((a, b) => a.label.localeCompare(b.label));
+}
