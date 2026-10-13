@@ -31,6 +31,7 @@ from homefeed_core import (
     insights,
     playback,
     poller,
+    queue,
     ranking_models,
     ratings,
     saved_searches,
@@ -193,11 +194,102 @@ class WatchEventInput(BaseModel):
 def record_watch_event(body: WatchEventInput, session: SessionDep) -> watch_events.WatchEvent:
     """Record a player event (play, pause, seeked, ended or close) with its position.
 
-    A `play` marks the video as watched, so it leaves future feeds.
+    A `play` marks the video as watched, so it leaves future feeds. An `ended` removes
+    the video from the watch queue.
     """
-    return watch_events.record_watch_event(
+    event = watch_events.record_watch_event(
         session, body.video_id, body.event_type, body.position, body.duration
     )
+    if body.event_type == "ended":
+        queue.remove_video_from_queue(session, body.video_id)
+    return event
+
+
+class QueueAddInput(BaseModel):
+    video_id: str = Field(pattern=r"^[A-Za-z0-9_-]{11}$", description="YouTube video id")
+    position: int | None = Field(
+        default=None,
+        ge=0,
+        description="Where to insert it, 0 for next up; omitted or past the end: last",
+    )
+
+
+class QueueMoveInput(BaseModel):
+    position: int = Field(ge=0, description="New 0-based position; past the end: last")
+
+
+QUEUE_ITEM_NOT_FOUND: dict[int | str, dict[str, Any]] = {
+    404: {"model": ErrorDetail, "description": "No such queue item"}
+}
+QueueItemId = Annotated[int, Path(ge=1, description="Queue item id")]
+
+
+@app.get("/queue", tags=["queue"])
+def list_queue(session: SessionDep) -> list[queue.QueueItem]:
+    """The watch queue in order, next up first."""
+    return queue.list_queue(session)
+
+
+@app.post(
+    "/queue",
+    tags=["queue"],
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        200: {"model": queue.QueueItem, "description": "Already queued"},
+        404: {"model": ErrorDetail, "description": "The video doesn't exist or can't be watched"},
+        502: {"model": ErrorDetail, "description": "YouTube could not be reached"},
+    },
+)
+def add_to_queue(
+    body: QueueAddInput, session: SessionDep, player: PlaybackDep, response: Response
+) -> queue.QueueItem:
+    """Add a video to the watch queue.
+
+    A video whose metadata isn't stored yet is fetched from YouTube first (404 if it
+    doesn't exist, 502 if YouTube can't be reached). Queueing a video again returns 200
+    with its existing item, which keeps its place.
+    """
+    existing = queue.find_queued_video(session, body.video_id)
+    if existing is not None:
+        response.status_code = status.HTTP_200_OK
+        return existing
+    if videos.get_stored_video(session, body.video_id) is None:
+        try:
+            videos.store_video(session, player.video(body.video_id))
+        except GatewayError as error:
+            raise _gateway_http_error(error) from error
+    item, _ = queue.add_to_queue(session, body.video_id, body.position)
+    return item
+
+
+@app.patch("/queue/{item_id}", tags=["queue"], responses=QUEUE_ITEM_NOT_FOUND)
+def move_queue_item(
+    item_id: QueueItemId, body: QueueMoveInput, session: SessionDep
+) -> list[queue.QueueItem]:
+    """Move a queued video to a new position. Returns the whole queue in its new order."""
+    if queue.move_queue_item(session, item_id, body.position) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Queue item not found")
+    return queue.list_queue(session)
+
+
+@app.delete(
+    "/queue/{item_id}",
+    tags=["queue"],
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=QUEUE_ITEM_NOT_FOUND,
+)
+def remove_from_queue(item_id: QueueItemId, session: SessionDep) -> Response:
+    """Remove a video from the watch queue."""
+    if not queue.remove_from_queue(session, item_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Queue item not found")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.delete("/queue", tags=["queue"], status_code=status.HTTP_204_NO_CONTENT)
+def clear_queue(session: SessionDep) -> Response:
+    """Empty the watch queue."""
+    queue.clear_queue(session)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 class SubscribeInput(BaseModel):

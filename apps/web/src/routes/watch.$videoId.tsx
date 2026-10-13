@@ -13,6 +13,7 @@ import { useEffect, type ReactNode } from "react";
 
 import { AppHeader } from "#/components/AppHeader";
 import { WatchAndRate } from "#/components/WatchAndRate";
+import { WatchQueueControls } from "#/components/WatchQueueControls";
 import { formatDuration } from "#/lib/format";
 import { showsImages } from "#/lib/display";
 import { isVideoId } from "#/lib/ids";
@@ -84,6 +85,7 @@ function Watch() {
             </span>
           )}
         </p>
+        <WatchQueueControls videoId={video.id} title={video.title} />
         {video.is_stale && (
           <p className="text-sm text-gray-500">
             YouTube couldn't be reached; showing saved details.
