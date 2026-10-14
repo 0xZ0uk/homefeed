@@ -45,7 +45,7 @@ test("muting a tag lists it in the sidebar and can hide its videos", async ({
   await expect(hide).toBeChecked();
 
   // The Topics tab marks it as muted and hidden.
-  await open(page, "/curation?tab=topics");
+  await open(page, "/subscriptions?tab=topics");
   await expect(
     page
       .getByRole("list", { name: "Topics" })

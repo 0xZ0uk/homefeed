@@ -60,7 +60,7 @@ const NAV: NavItem[][] = [
   ],
   [
     { to: "/discover", label: "Discover", icon: Compass },
-    { to: "/curation", label: "Curation", icon: SlidersHorizontal },
+    { to: "/subscriptions", label: "Subscriptions", icon: SlidersHorizontal },
     { to: "/insights", label: "Insights", icon: ChartLine },
     { to: "/models", label: "Models", icon: Cpu },
   ],

@@ -18,7 +18,7 @@ import { isTagSlug } from "#/lib/tags";
 import { MATCH_MODES } from "#/lib/topics";
 import { apiClient, apiErrorMessage } from "#/server/api";
 
-/** Server functions for the curation page's topics tab. */
+/** Server functions for the Subscriptions page's topics tab. */
 
 export interface NewTopic {
   name: string;

@@ -48,7 +48,7 @@ test("subscribing on a tag page lists the tag in the sidebar", async ({
   await expect(page.getByRole("button", { name: "Unsubscribe" })).toBeVisible();
 
   // The Topics tab badges it with its tag.
-  await open(page, "/curation?tab=topics");
+  await open(page, "/subscriptions?tab=topics");
   await expect(
     page.getByRole("list", { name: "Topics" }).getByRole("link", {
       name: "Tag woodworking",

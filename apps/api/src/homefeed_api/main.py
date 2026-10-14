@@ -878,7 +878,7 @@ def list_tags_admin(
     ] = None,
     limit: Annotated[int, Query(ge=1, le=1000)] = 200,
 ) -> list[tags.AdminTag]:
-    """Tags for the Curation tab, with their video counts (removed links excluded) and
+    """Tags for the Subscriptions tab, with their video counts (removed links excluded) and
     aliases, most videos first."""
     return tags.list_admin_tags(session, q, limit=limit)
 

@@ -9,7 +9,7 @@ import { createServerFn } from "@tanstack/react-start";
 
 import { apiClient, apiErrorMessage } from "#/server/api";
 
-/** Server functions for the curation page's tags tab. */
+/** Server functions for the Subscriptions page's tags tab. */
 
 export type TagResult = { ok: true } | { ok: false; message: string };
 
