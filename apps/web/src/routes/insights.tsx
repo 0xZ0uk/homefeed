@@ -34,7 +34,7 @@ export const Route = createFileRoute("/insights")({
 // Categorical slots 1–3 of the chart palette, in a fixed order.
 const SHARES = [
   { key: "model", label: "Model", color: "#2a78d6" },
-  { key: "curation", label: "Curation (channels, topics)", color: "#eb6834" },
+  { key: "curation", label: "Curation (channels, tags)", color: "#eb6834" },
   { key: "similarity", label: "Similarity to ratings", color: "#1baf7a" },
 ] as const;
 
@@ -186,7 +186,8 @@ function ScoreShares({ weeks }: { weeks: readonly WeekInsights[] }) {
       </h3>
       <p className="text-sm text-muted-foreground">
         Where the scores of each week's feed items came from: the trained model,
-        your channel priors and topics, or similarity to videos you rated.
+        your channel priors and tag subscriptions, or similarity to videos you
+        rated.
       </p>
       {shown.length === 0 ? (
         <p className="text-sm text-muted-foreground">

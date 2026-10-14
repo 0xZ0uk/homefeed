@@ -6,17 +6,14 @@ import { MutesTab } from "#/components/MutesTab";
 import { SavedSearchesTab } from "#/components/SavedSearchesTab";
 import { SourcesTab } from "#/components/SourcesTab";
 import { TagsTab } from "#/components/TagsTab";
-import { TopicsTab } from "#/components/TopicsTab";
 import { channelsQuery } from "#/server/channels";
 import { externalSourcesQuery } from "#/server/external-sources";
 import { keywordMutesQuery } from "#/server/keyword-mutes";
 import { savedSearchesQuery } from "#/server/saved-searches";
 import { tagAdminQuery } from "#/server/tag-admin";
-import { topicsQuery } from "#/server/topics";
 
 const TABS = [
   { id: "channels", label: "Channels" },
-  { id: "topics", label: "Topics" },
   { id: "tags", label: "Tags" },
   { id: "mutes", label: "Mutes" },
   { id: "searches", label: "Searches" },
@@ -40,8 +37,6 @@ export const Route = createFileRoute("/curation")({
     // Only the open tab's data; the other loads when its tab is opened.
     if (deps.tab === "mutes") {
       await context.queryClient.ensureQueryData(keywordMutesQuery);
-    } else if (deps.tab === "topics") {
-      await context.queryClient.ensureQueryData(topicsQuery);
     } else if (deps.tab === "tags") {
       await context.queryClient.ensureQueryData(tagAdminQuery(""));
     } else if (deps.tab === "searches") {
@@ -79,7 +74,6 @@ function Curation() {
       </nav>
       <section className="mt-6">
         {tab === "channels" && <ChannelsTab />}
-        {tab === "topics" && <TopicsTab />}
         {tab === "tags" && <TagsTab />}
         {tab === "mutes" && <MutesTab />}
         {tab === "searches" && <SavedSearchesTab />}
