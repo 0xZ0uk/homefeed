@@ -1577,6 +1577,126 @@ def get_weekly_insights(
     )
 
 
+class DiscoveryWindowOut(BaseModel):
+    start: dt.date = Field(description="First local date of the window")
+    end: dt.date = Field(
+        description="Last local date of the window, included; the current window ends today"
+    )
+    new_channels: int = Field(
+        description="Channels tried: those whose first played video (of any of their "
+        "videos, ever) falls in the window"
+    )
+    kept_channels: int = Field(
+        description="Of those, how many are subscribed to now, a trial included"
+    )
+    liked_channels: int = Field(
+        description="Of those, how many have a video rated top tier (7 or higher)"
+    )
+    videos_watched: int = Field(description="Distinct videos played in the window")
+    new_channel_videos: int = Field(
+        description="Of those, how many come from the window's new channels"
+    )
+    new_channel_share: float | None = Field(
+        description="new_channel_videos / videos_watched; null when nothing was watched"
+    )
+    new_topics: int = Field(
+        description="Tags that first appeared among the videos watched or rated in the window"
+    )
+
+
+class DiscoveredChannelOut(BaseModel):
+    channel_id: str
+    title: str
+    handle: str | None
+    thumbnail_url: str | None = Field(
+        description="The channel's picture; null until the channel has been looked up "
+        "(subscribed to, or its page opened)"
+    )
+    videos_watched: int = Field(description="Distinct videos of the channel played in the window")
+    rating_count: int = Field(description="How many of the channel's videos are rated")
+    average_score: float | None = Field(
+        description="Their average score, 1 to 10; null without ratings"
+    )
+    top_score: int | None = Field(description="The best of those scores; null without ratings")
+    status: insights.ChannelStatus = Field(
+        description="Where the channel stands now: `subscribed`, `trial` (subscribed on a "
+        "trial), `hidden` (hidden, and not subscribed) or `not_followed`"
+    )
+    trial_until: str | None = Field(
+        description="When the trial ends, ISO 8601 UTC; set when `status` is `trial`"
+    )
+    hide_kind: channel_hides.HideKind | None = Field(
+        description="How the channel is hidden; set when `status` is `hidden`"
+    )
+    follow_up: bool = Field(
+        description="A channel I don't follow (`hidden` or `not_followed`) with a video "
+        "rated top tier: worth subscribing to or trying"
+    )
+
+
+class DiscoveredTopicOut(BaseModel):
+    slug: str = Field(description="The tag's unique key, e.g. `dovetail-joints`")
+    label: str = Field(description="How the tag is shown, e.g. `dovetail joints`")
+    videos: int = Field(description="How many videos watched or rated carry the tag")
+
+
+class DiscoveryRecapOut(BaseModel):
+    days: int = Field(description="The length of each window, in days")
+    top_tier_threshold: int = Field(
+        description="The lowest score counted as top tier: what `liked_channels` and "
+        "`follow_up` count"
+    )
+    current: DiscoveryWindowOut = Field(description="The last `days` days, ending today")
+    previous: DiscoveryWindowOut = Field(description="The `days` days before the current window")
+    channels: list[DiscoveredChannelOut] = Field(
+        description="The current window's new channels, the best rated first, then the "
+        "unrated ones by most videos watched"
+    )
+    topics: list[DiscoveredTopicOut] = Field(
+        description="The current window's new topics, the most watched first; at most "
+        f"{insights.MAX_RECAP_TOPICS} (`current.new_topics` counts them all)"
+    )
+
+
+@app.get("/insights/discoveries", tags=["insights"])
+def get_discovery_recap(
+    session: SessionDep,
+    days: Annotated[
+        int,
+        Query(
+            ge=1,
+            le=insights.MAX_RECAP_DAYS,
+            description="The length of each of the two windows, in days",
+        ),
+    ] = insights.DEFAULT_RECAP_DAYS,
+) -> DiscoveryRecapOut:
+    """Whether discovery is working: the last `days` days against the `days` before.
+
+    A channel is new in a window when the first video of it that I played, ever, was
+    played in it. For each window: the channels tried, how many I kept (subscribed to,
+    a trial included) and how many have a video I rated 7 or higher, and the share of
+    the videos I watched that came from new channels. The current window also lists
+    its new channels, each with how it stands now and whether it is a `follow_up`, and
+    its new topics (tags that first appeared among the videos I watched or rated).
+    Days are local dates, in my time zone.
+    """
+    tz = user_settings.get_user_settings(session).tz
+    recap = insights.discovery_recap(session, today=feeds.local_today(tz=tz), days=days, tz=tz)
+    return DiscoveryRecapOut(
+        days=recap.days,
+        top_tier_threshold=scores.TOP_TIER_THRESHOLD,
+        current=DiscoveryWindowOut.model_validate(recap.current, from_attributes=True),
+        previous=DiscoveryWindowOut.model_validate(recap.previous, from_attributes=True),
+        channels=[
+            DiscoveredChannelOut.model_validate(channel, from_attributes=True)
+            for channel in recap.channels
+        ],
+        topics=[
+            DiscoveredTopicOut.model_validate(topic, from_attributes=True) for topic in recap.topics
+        ],
+    )
+
+
 class ChapterOut(BaseModel):
     title: str
     start_seconds: float

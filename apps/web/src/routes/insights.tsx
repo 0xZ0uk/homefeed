@@ -13,6 +13,7 @@ import {
 import { useEffect, useId, useState, type ReactNode } from "react";
 
 import { AppShell } from "#/components/AppShell";
+import { DiscoveryRecap, RecapSkeleton } from "#/components/DiscoveryRecap";
 import { GoodRateTrend } from "#/components/GoodRateTrend";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
@@ -45,17 +46,31 @@ import {
 import { ScoreFace } from "#/components/ScoreFace";
 import { scoreLabel } from "#/lib/scores";
 import { cn } from "#/lib/utils";
-import { weeklyInsightsQuery, type WeekInsights } from "#/server/insights";
+import {
+  discoveryRecapQuery,
+  weeklyInsightsQuery,
+  type WeekInsights,
+} from "#/server/insights";
 
-/** Whether the feed is working, by the success metric rather than watch time. */
+/**
+ * Whether the feed is working, by the success metric rather than watch time,
+ * and whether discovery is: the week's recap of new channels and topics tops
+ * the page.
+ */
 export const Route = createFileRoute("/insights")({
   validateSearch: (search: Record<string, unknown>): { weeks: WeekRange } => ({
     weeks: parseWeekRange(search.weeks),
   }),
   head: () => ({ meta: [{ title: "Insights · Homefeed" }] }),
   loaderDeps: ({ search }) => ({ weeks: search.weeks }),
-  loader: ({ context: { queryClient }, deps }) =>
-    queryClient.ensureQueryData(weeklyInsightsQuery(deps.weeks)),
+  loader: async ({ context: { queryClient }, deps }) => {
+    // The recap is extra: it doesn't hold up or break the rest of the page
+    // (see DiscoveryRecap).
+    await Promise.all([
+      queryClient.ensureQueryData(weeklyInsightsQuery(deps.weeks)),
+      queryClient.prefetchQuery(discoveryRecapQuery),
+    ]);
+  },
   pendingComponent: InsightsPending,
   component: Insights,
   errorComponent: InsightsError,
@@ -141,6 +156,8 @@ function Insights() {
           </Button>
         </div>
       </header>
+
+      <DiscoveryRecap />
 
       {summary && (
         <Card className="flex-row items-start gap-3 bg-accent p-4 text-sm">
@@ -739,6 +756,13 @@ function InsightsPending() {
         </div>
         <div className="h-9 w-56 rounded-full bg-muted motion-safe:animate-pulse" />
       </div>
+      <section className="flex flex-col gap-4">
+        <div
+          aria-hidden="true"
+          className="h-6 w-32 rounded bg-muted motion-safe:animate-pulse"
+        />
+        <RecapSkeleton />
+      </section>
       <div className="grid gap-3 sm:grid-cols-3" aria-hidden="true">
         {["good", "rating", "share"].map((key) => (
           <Card key={key} className="gap-3 p-5">

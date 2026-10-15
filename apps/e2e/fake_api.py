@@ -22,7 +22,10 @@ Serves the real FastAPI app (`homefeed_api.main.app`) on 127.0.0.1:$E2E_API_PORT
 - `POST /__e2e__/similar`, which embeds videos at given similarities to a seed video and
   records what YouTube suggests next to it, for "Find more like this" (see `seed_similar`);
 - `POST /__e2e__/channel-picture`, which gives a channel a picture, as looking it up does
-  (the seeded channels have none).
+  (the seeded channels have none);
+- `POST /__e2e__/watch`, which records a play of a video as it was some days back, for the
+  Insights recap that sets a week against the one before (a play through the API is always
+  stamped now).
 
 Run it with `uv run --package homefeed-api python fake_api.py`.
 """
@@ -146,6 +149,11 @@ def build_app() -> "FastAPI":
     @app.post("/__e2e__/channel-picture", include_in_schema=False)
     def e2e_channel_picture(body: dict[str, Any]) -> Response:
         set_channel_picture(body["channel_id"], body["url"])
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.post("/__e2e__/watch", include_in_schema=False)
+    def e2e_watch(body: dict[str, Any]) -> Response:
+        record_play(body["video_id"], days_ago=body.get("days_ago", 0))
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     return app
@@ -286,6 +294,20 @@ def set_channel_picture(channel_id: str, url: str) -> None:
         session.execute(
             text("UPDATE channels SET thumbnail_url = :url WHERE id = :id"),
             {"id": channel_id, "url": url},
+        )
+
+
+def record_play(video_id: str, *, days_ago: float = 0) -> None:
+    """Record a play of a video as it was `days_ago` days back, as watching it then would
+    have left it."""
+    from homefeed_core import watch_events
+    from homefeed_core.db import get_session_factory
+    from homefeed_core.gateway.events import format_timestamp
+
+    at = datetime.now(UTC) - timedelta(days=days_ago)
+    with get_session_factory().begin() as session:
+        watch_events.record_watch_event(
+            session, video_id, "play", 0.0, 600.0, at=format_timestamp(at)
         )
 
 
