@@ -28,7 +28,7 @@ nub run tag            # tag only (same videos as the worker); add --all for eve
 
 ## End-to-end tests
 
-Playwright flows in `apps/e2e` (view the feed, watch and rate, dismiss, edit a channel prior) run the real web app (`vite dev`) and API against a fake Gateway with a throwaway data dir, so they never touch YouTube or your `data/`. The API side is `apps/e2e/fake_api.py`, which seeds two channels and today's feed; tests reset it before each run.
+Playwright flows in `apps/e2e` (view the feed, watch and rate, steer from a card, dismiss and undo, edit a channel prior) run the real web app (`vite dev`) and API against a fake Gateway with a throwaway data dir, so they never touch YouTube or your `data/`. The API side is `apps/e2e/fake_api.py`, which seeds two channels and today's feed; tests reset it before each run.
 
 ```sh
 nub run --filter @homefeed/e2e e2e:install   # once: download Chromium for Playwright

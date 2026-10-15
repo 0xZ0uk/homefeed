@@ -181,6 +181,8 @@ The worker builds the feed on a schedule and writes it to SQLite. The API reads 
 
 **Features.** Embedding (384-dim); max and mean cosine similarity to the top-tier set and to the bottom-tier set; duration (log); upload age (log days); candidate source (categorical); LLM tags when present (topic, depth, clickbait score, rage-bait score); channel score.
 
+**Feedback.** A feed card can also be marked "more like this" or "less like this" (`video_feedback`, one signal per video, cleared by pressing it again). It is a quick steer, not a rating: it is not counted in `n`, `alpha`, the insights or training. Its one effect is on the similarity features, where an unrated video marked "more like this" joins the top-tier set and one marked "less like this" the bottom-tier set (when it has an embedding). An explicit rating always wins: a rated video is placed by its score alone.
+
 **Channel score (Bayesian shrinkage).**
 
 ```
@@ -203,13 +205,13 @@ Before a model exists, `alpha = 0` and `model_score = 0`. Every scored item carr
 
 **Feed composition.** Default size 15. Order: pins first (new uploads from pinned channels), then exploration slots (default 3), then top-scored items, with at most 2 items per channel. Exploration uses Thompson sampling over per-channel `Beta(good + 1, not_good + 1)` posteriors (good = 6 or higher), restricted to channels with fewer than 5 ratings or never-rated sources. Estimate each item's selection probability by Monte Carlo (e.g. 500 draws) and store it.
 
-**Explanations.** One line per item derived from its largest positive breakdown term and its source, e.g. "Related to *X* (A+) · channel you love" or "Exploring: new channel from your 'woodworking' search".
+**Explanations.** One line per item derived from its largest positive breakdown term and its source, e.g. "Related to “X”, which you rated 8 · channel you love", "New from your subscriptions · similar to “X”, which you wanted more of" or "Exploring: new channel · from your 'woodworking' search". It is shown on every card.
 
 **Training and promotion.** Hold out the most recent 20% of explicit ratings by time. Metrics: Spearman correlation and MAE on the holdout. Promote a new model only if Spearman is not worse than the active model's by more than 0.02. Exclude pinned items from training; reweight exploration ratings by inverse selection probability (clipped). Keep the last 10 model versions for rollback.
 
 ## 8. Data model
 
-Tables (SQLite): `channels`, `videos`, `video_features` (embedding in a sqlite-vec virtual table, plus tags and the model/prompt versions that produced them), `video_llm_tags` (topic, depth, clickbait, rage-bait per video and prompt version, with the model that produced them), `tags` (slug, label), `tag_aliases` (alias slug, tag, source auto|user), `video_tags` (video, tag, source llm|manual, confidence, prompt_version, removed_at tombstone), `candidates` (video, source, source_detail, first_seen), `tag_discovery_runs` (tag, last run), `feeds` (date, created_at, model_version), `feed_items` (feed, video, position, score breakdown JSON, explanation, is_exploration, selection_probability, dismissed_at, dismiss_reason), `ratings` (video, score, value, rated_at, updated_at), `watch_events` (video, position, event type, at), `channel_prefs` (prior, pinned, muted), `tag_subscriptions` (tag, weight, hide), `keyword_mutes`, `saved_searches` (query, filters, schedule), `external_sources` (kind, url, schedule), `queue_items`, `playlists`, `playlist_items`, `model_versions` (path, metrics JSON, created_at, active), `extractor_events` (operation, success, error, at), `settings`.
+Tables (SQLite): `channels`, `videos`, `video_features` (embedding in a sqlite-vec virtual table, plus tags and the model/prompt versions that produced them), `video_llm_tags` (topic, depth, clickbait, rage-bait per video and prompt version, with the model that produced them), `tags` (slug, label), `tag_aliases` (alias slug, tag, source auto|user), `video_tags` (video, tag, source llm|manual, confidence, prompt_version, removed_at tombstone), `candidates` (video, source, source_detail, first_seen), `tag_discovery_runs` (tag, last run), `feeds` (date, created_at, model_version), `feed_items` (feed, video, position, score breakdown JSON, explanation, is_exploration, selection_probability, dismissed_at, dismiss_reason), `ratings` (video, score, value, rated_at, updated_at), `video_feedback` (video, signal 1 or -1, created_at, updated_at), `watch_events` (video, position, event type, at), `channel_prefs` (prior, pinned, muted), `tag_subscriptions` (tag, weight, hide), `keyword_mutes`, `saved_searches` (query, filters, schedule), `external_sources` (kind, url, schedule), `queue_items`, `playlists`, `playlist_items`, `model_versions` (path, metrics JSON, created_at, active), `extractor_events` (operation, success, error, at), `settings`.
 
 Store the score as an integer (`7`) and the numeric value alongside it.
 
@@ -217,9 +219,9 @@ Store the score as an integer (`7`) and the numeric value alongside it.
 
 | Area | Endpoints |
 | --- | --- |
-| Feed | `GET /feed/today`, `GET /feed/{date}`, `GET /feeds` (history), `POST /feed/refresh`, `POST /feed-items/{id}/dismiss` `{reason?}` |
+| Feed | `GET /feed/today`, `GET /feed/{date}`, `GET /feeds` (history), `POST /feed/refresh`, `POST /feed-items/{id}/dismiss` `{reason?}`, `DELETE /feed-items/{id}/dismiss` (undo) |
 | Videos | `GET /videos/{id}`, `GET /videos/{id}/manifest.mpd`, `GET /videos/{id}/media/{itag}` (Range proxy), `GET /videos/{id}/segments` (SponsorBlock), `POST /resolve` `{url}` |
-| Ratings and watching | `GET /ratings/{video_id}`, `PUT /ratings/{video_id}` `{score}`, `DELETE /ratings/{video_id}`, `POST /watch-events` `{video_id, event_type, position, duration}` |
+| Ratings and watching | `GET /ratings/{video_id}`, `PUT /ratings/{video_id}` `{score}`, `DELETE /ratings/{video_id}`, `PUT /videos/{video_id}/feedback` `{signal}` (1 or -1), `DELETE /videos/{video_id}/feedback`, `POST /watch-events` `{video_id, event_type, position, duration}` |
 | Library | `GET/POST/PATCH/DELETE /queue`, `GET /history?q=`, `/playlists` CRUD |
 | Curation | `/channels` (subscribe by URL, list, update prior/pin/mute, unsubscribe), `/tag-subscriptions` and `/tags/{slug}/subscribe|mute|subscription`, `/keyword-mutes`, `/saved-searches`, `/external-sources` |
 | Discovery | `GET /search?q=&filters`, `GET /channels/{id}/uploads`, `GET /channels/{id}/featured`, `GET /discover/suggested-channels` |
@@ -232,7 +234,7 @@ Auth lives in the web app (single password, session cookie). The API binds to th
 
 `/` home feed · `/watch/$videoId` · `/queue` · `/history` · `/curation` (tabs: channels, tags, mutes, searches, sources) · `/discover` · `/insights` · `/settings` · `/status` · `/login`.
 
-Home feed items show thumbnail, channel avatar, title, channel, duration, view count, upload age, explanation (expandable to the score breakdown), and status icons (pinned, exploring, dismissed). The watch page shows chapters and description, skips SponsorBlock segments, saves resume position, and ends in the rating prompt. It never shows suggested videos and never autoplays.
+Home feed items show thumbnail, channel avatar, title, channel with the length in words, duration, view count, upload age, the reason it is there on the card itself (with a "Details" button for the score breakdown), chips (new to you when the channel is not subscribed, up to three topic tags, "Deep dive", "Likely clickbait"), and, always visible, quick actions: "More like this", "Less like this" and "Later" (the watch queue), whose outcome is said in a status line with an Undo. Watched and dismissed cards say so in words (a bar along the thumbnail shows how far you got), and a watched card can be rated in place. The watch page shows chapters and description, skips SponsorBlock segments, saves resume position, and ends in the rating prompt. It never shows suggested videos and never autoplays.
 
 ## 11. Milestones
 

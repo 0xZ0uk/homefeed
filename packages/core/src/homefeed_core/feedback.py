@@ -73,6 +73,7 @@ def clear_feedback(session: Session, video_id: str) -> bool:
 
 
 def get_feedback(session: Session, video_id: str) -> Feedback | None:
+    """`video_id`'s feedback, or None when it has none."""
     row = session.execute(
         text(f"SELECT {_COLUMNS} FROM video_feedback WHERE video_id = :video_id"),
         {"video_id": video_id},

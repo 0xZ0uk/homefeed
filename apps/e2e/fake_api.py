@@ -9,6 +9,10 @@ Serves the real FastAPI app (`homefeed_api.main.app`) on 127.0.0.1:$E2E_API_PORT
   stores their uploads as candidates (with LLM tags on some, see `VIDEO_TAGS`) and
   builds today's feed. Tests call it first. `?fresh=true` leaves it a fresh install
   instead: no subscriptions, no feed, first-run setup not done;
+- `POST /__e2e__/outside`, for the card specs: adds a video from a channel that isn't
+  subscribed (found as related to a Woodworking video) and the LLM tagger's scores for it
+  and for a subscribed video, then builds a new feed for today, and one more video from
+  another channel that isn't subscribed, found after that, so it's Discovery's;
 - a feed refresh that "polls" by storing the subscribed channels' uploads as candidates
   (the real poller would fetch RSS), so subscribing then building a feed works.
 
@@ -102,6 +106,11 @@ def build_app() -> "FastAPI":
     # A lambda: FastAPI would read the class's constructor parameters as request fields.
     app.dependency_overrides[get_embedder] = lambda: StubEmbeddingProvider()
 
+    @app.post("/__e2e__/outside", include_in_schema=False)
+    def e2e_outside() -> Response:
+        seed_outside()
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
     @app.post("/__e2e__/reset", include_in_schema=False)
     def e2e_reset(fresh: bool = False) -> Response:
         reset_data(fresh=fresh)
@@ -109,6 +118,13 @@ def build_app() -> "FastAPI":
 
     return app
 
+
+# Videos of channels that aren't subscribed: (video id, title). The first is in the feed
+# `seed_outside` builds, the second is for the Discovery carousel.
+OUTSIDE_ID = "UC" + "o" * 22
+OUTSIDE_VIDEO = ("outs0000001", "Turning a bowl from a green log")
+DISCOVERY_ID = "UC" + "j" * 22
+DISCOVERY_VIDEO = ("disc0000001", "Cutting mortises by hand")
 
 STATE: dict[str, object] = {}
 
@@ -212,6 +228,44 @@ def reset_data(*, fresh: bool = False) -> None:
             )
         feeds.build_feed(session, rng=random.Random(0))
     gateway.calls.clear()
+
+
+def seed_outside() -> None:
+    """Add what the card specs need on top of `reset_data`: a video of an unsubscribed
+    channel, found as related to a Woodworking video, the LLM tagger's scores for it
+    (clickbait) and for a subscribed video (in-depth), a new feed for today, and a video
+    of another unsubscribed channel that turns up after the feed was built."""
+    from homefeed_core import feeds, videos
+    from homefeed_core.candidates import CHANNEL_GRAPH, RELATED, record
+    from homefeed_core.db import get_session_factory
+    from homefeed_core.gateway.fake import make_channel, make_video
+    from homefeed_core.llm_tags import LLMTags, store_tags
+
+    now = datetime.now(UTC)
+    outside = make_video(
+        OUTSIDE_VIDEO[0],
+        channel=make_channel(OUTSIDE_ID, title="Lathe Works", handle="@lathe"),
+        title=OUTSIDE_VIDEO[1],
+        published_at=now - timedelta(minutes=90),
+        duration_seconds=4140,
+        view_count=48_000,
+    )
+    discovery = make_video(
+        DISCOVERY_VIDEO[0],
+        channel=make_channel(DISCOVERY_ID, title="Joinery Journal", handle="@joinery"),
+        title=DISCOVERY_VIDEO[1],
+        published_at=now - timedelta(hours=5),
+        duration_seconds=1500,
+        view_count=9_000,
+    )
+    with get_session_factory().begin() as session:
+        videos.store_video(session, outside)
+        record(session, [outside.id], source=RELATED, source_detail=WOOD_VIDEOS[0][0])
+        store_tags(session, outside.id, LLMTags("hobbies", 0.2, 0.9, 0.1), model="e2e")
+        store_tags(session, WOOD_VIDEOS[1][0], LLMTags("hobbies", 0.8, 0.1, 0.0), model="e2e")
+        feeds.build_feed(session, rng=random.Random(0))
+        videos.store_video(session, discovery)
+        record(session, [discovery.id], source=CHANNEL_GRAPH, source_detail=WOOD_ID)
 
 
 if __name__ == "__main__":
