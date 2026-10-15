@@ -31,9 +31,12 @@ function PastFeed() {
 
   return (
     <AppShell className="flex max-w-[110rem] flex-col gap-2">
-      <h2 className="pt-2 text-xl font-bold">{formatFeedDate(date)}</h2>
+      <h1 className="pt-2 text-xl font-bold">{formatFeedDate(date)}</h1>
       {feed ? (
-        <FeedList feed={feed} />
+        <>
+          <h2 className="sr-only">Feed</h2>
+          <FeedList feed={feed} />
+        </>
       ) : (
         <p className="text-muted-foreground">
           No feed was built on this day.{" "}

@@ -93,7 +93,10 @@ export function FeedList({
   );
   return (
     <div className="flex flex-col gap-3">
-      <div className="sticky top-14 z-30 -mx-1 flex items-center gap-3 bg-background px-1 py-3">
+      <div
+        data-sticky-chips
+        className="sticky top-14 z-30 -mx-1 flex items-center gap-3 bg-background px-1 py-3"
+      >
         <div
           role="group"
           aria-label="Filter by length"
