@@ -147,7 +147,7 @@ export function VideoCard({
             className="absolute inset-x-0 bottom-0 h-1 bg-black/70"
           >
             <div
-              className="h-full bg-white"
+              className="h-full bg-white forced-colors:bg-[Highlight]"
               style={{ width: `${progress}%` }}
             />
           </div>
@@ -249,7 +249,7 @@ export function VideoCard({
             <span className={CHIP}>
               <span
                 aria-hidden="true"
-                className="size-2 shrink-0 rounded-full bg-brand"
+                className="size-2 shrink-0 rounded-full bg-brand forced-colors:bg-[CanvasText]"
               />
               New to you
             </span>
