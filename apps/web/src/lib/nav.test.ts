@@ -42,6 +42,7 @@ describe("the destinations", () => {
     ]);
     expect(YOU.pages.map((p) => p.label)).toEqual([
       "Subscriptions",
+      "Taste",
       "Insights",
       "Models",
       "Settings",
@@ -113,6 +114,7 @@ describe("locateNav", () => {
     expect(where("/playlists/3")).toBe("Library > Playlists");
     expect(where("/history", { q: "plane" })).toBe("Library > History");
     expect(where("/insights", { weeks: 12 })).toBe("You > Insights");
+    expect(where("/taste")).toBe("You > Taste");
   });
 
   it("puts tags under Explore without making them a page", () => {

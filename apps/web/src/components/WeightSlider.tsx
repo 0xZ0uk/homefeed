@@ -10,6 +10,7 @@ import {
 export function WeightSlider({
   id,
   label,
+  hideLabel,
   value,
   disabled,
   onChange,
@@ -17,6 +18,9 @@ export function WeightSlider({
 }: {
   id: string;
   label: string;
+  /** Name the slider for screen readers only, for a row that already shows
+   * what the slider is for, e.g. under its topic's name. */
+  hideLabel?: boolean;
   value: number;
   disabled?: boolean;
   onChange: (weight: number) => void;
@@ -29,7 +33,13 @@ export function WeightSlider({
 
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-      <span id={id} className="text-sm font-medium">
+      {/* Hidden from the reading order, the name still reaches the slider
+          through aria-labelledby, and is not read again beside it. */}
+      <span
+        id={id}
+        aria-hidden={hideLabel ? "true" : undefined}
+        className={hideLabel ? "sr-only" : "text-sm font-medium"}
+      >
         {label}
       </span>
       <span aria-hidden="true" className="text-xs text-muted-foreground">

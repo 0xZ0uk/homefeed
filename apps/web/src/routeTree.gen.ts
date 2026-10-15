@@ -25,6 +25,7 @@ import { Route as SearchRouteImport } from './routes/search'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as StatusRouteImport } from './routes/status'
 import { Route as SubscriptionsRouteImport } from './routes/subscriptions'
+import { Route as TasteRouteImport } from './routes/taste'
 import { Route as WatchEventsRouteImport } from './routes/watch-events'
 import { Route as WelcomeRouteImport } from './routes/welcome'
 import { Route as YouRouteImport } from './routes/you'
@@ -117,6 +118,11 @@ const SubscriptionsRoute = SubscriptionsRouteImport.update({
   path: '/subscriptions',
   getParentRoute: () => rootRouteImport,
 } as any)
+const TasteRoute = TasteRouteImport.update({
+  id: '/taste',
+  path: '/taste',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const WatchEventsRoute = WatchEventsRouteImport.update({
   id: '/watch-events',
   path: '/watch-events',
@@ -191,6 +197,7 @@ export interface FileRoutesByFullPath {
   '/settings': typeof SettingsRoute
   '/status': typeof StatusRoute
   '/subscriptions': typeof SubscriptionsRoute
+  '/taste': typeof TasteRoute
   '/watch-events': typeof WatchEventsRoute
   '/welcome': typeof WelcomeRoute
   '/you': typeof YouRoute
@@ -220,6 +227,7 @@ export interface FileRoutesByTo {
   '/settings': typeof SettingsRoute
   '/status': typeof StatusRoute
   '/subscriptions': typeof SubscriptionsRoute
+  '/taste': typeof TasteRoute
   '/watch-events': typeof WatchEventsRoute
   '/welcome': typeof WelcomeRoute
   '/you': typeof YouRoute
@@ -250,6 +258,7 @@ export interface FileRoutesById {
   '/settings': typeof SettingsRoute
   '/status': typeof StatusRoute
   '/subscriptions': typeof SubscriptionsRoute
+  '/taste': typeof TasteRoute
   '/watch-events': typeof WatchEventsRoute
   '/welcome': typeof WelcomeRoute
   '/you': typeof YouRoute
@@ -281,6 +290,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/status'
     | '/subscriptions'
+    | '/taste'
     | '/watch-events'
     | '/welcome'
     | '/you'
@@ -310,6 +320,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/status'
     | '/subscriptions'
+    | '/taste'
     | '/watch-events'
     | '/welcome'
     | '/you'
@@ -339,6 +350,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/status'
     | '/subscriptions'
+    | '/taste'
     | '/watch-events'
     | '/welcome'
     | '/you'
@@ -369,6 +381,7 @@ export interface RootRouteChildren {
   SettingsRoute: typeof SettingsRoute
   StatusRoute: typeof StatusRoute
   SubscriptionsRoute: typeof SubscriptionsRoute
+  TasteRoute: typeof TasteRoute
   WatchEventsRoute: typeof WatchEventsRoute
   WelcomeRoute: typeof WelcomeRoute
   YouRoute: typeof YouRoute
@@ -496,6 +509,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SubscriptionsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/taste': {
+      id: '/taste'
+      path: '/taste'
+      fullPath: '/taste'
+      preLoaderRoute: typeof TasteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/watch-events': {
       id: '/watch-events'
       path: '/watch-events'
@@ -593,6 +613,7 @@ const rootRouteChildren: RootRouteChildren = {
   SettingsRoute: SettingsRoute,
   StatusRoute: StatusRoute,
   SubscriptionsRoute: SubscriptionsRoute,
+  TasteRoute: TasteRoute,
   WatchEventsRoute: WatchEventsRoute,
   WelcomeRoute: WelcomeRoute,
   YouRoute: YouRoute,
