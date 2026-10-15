@@ -218,9 +218,9 @@ Store the score as an integer (`7`) and the numeric value alongside it.
 | Area | Endpoints |
 | --- | --- |
 | Feed | `GET /feed/today`, `GET /feed/{date}`, `GET /feeds` (history), `POST /feed/refresh`, `POST /feed-items/{id}/dismiss` `{reason?}` |
-| Videos | `GET /videos/{id}`, `GET /videos/{id}/manifest.mpd`, `GET /videos/{id}/media/{itag}` (Range proxy), `GET /videos/{id}/segments` (SponsorBlock), `POST /resolve` `{url}` |
+| Videos | `GET /videos/{id}`, `GET /videos/{id}/manifest.mpd`, `GET /videos/{id}/media/{itag}` (Range proxy), `GET /videos/{id}/segments` (SponsorBlock), `GET /videos/{id}/similar` (only when asked), `POST /resolve` `{url}` |
 | Ratings and watching | `GET /ratings/{video_id}`, `PUT /ratings/{video_id}` `{score}`, `DELETE /ratings/{video_id}`, `POST /watch-events` `{video_id, event_type, position, duration}` |
-| Library | `GET/POST/PATCH/DELETE /queue`, `GET /history?q=`, `/playlists` CRUD |
+| Library | `GET/POST/PATCH/DELETE /queue`, `GET /history?q=&unrated=`, `GET /history/summary` (watched and unrated counts), `/playlists` CRUD |
 | Curation | `/channels` (subscribe by URL, list, update prior/pin/mute, unsubscribe), `/tag-subscriptions` and `/tags/{slug}/subscribe|mute|subscription`, `/keyword-mutes`, `/saved-searches`, `/external-sources` |
 | Discovery | `GET /search?q=&filters`, `GET /channels/{id}/uploads`, `GET /channels/{id}/featured`, `GET /discover/suggested-channels` |
 | Insights and models | `GET /insights/weekly` (good rate, score distribution, rating rate, model vs curation share), `GET /models`, `POST /models/{id}/activate` |
@@ -232,7 +232,7 @@ Auth lives in the web app (single password, session cookie). The API binds to th
 
 `/` home feed · `/watch/$videoId` · `/queue` · `/history` · `/curation` (tabs: channels, tags, mutes, searches, sources) · `/discover` · `/insights` · `/settings` · `/status` · `/login`.
 
-Home feed items show thumbnail, channel avatar, title, channel, duration, view count, upload age, explanation (expandable to the score breakdown), and status icons (pinned, exploring, dismissed). The watch page shows chapters and description, skips SponsorBlock segments, saves resume position, and ends in the rating prompt. It never shows suggested videos and never autoplays.
+Home feed items show thumbnail, channel avatar, title, channel, duration, view count, upload age, explanation (expandable to the score breakdown), and status icons (pinned, exploring, dismissed). The watch page shows chapters and description, skips SponsorBlock segments, saves resume position, and ends in the rating prompt. It never suggests videos on its own and never autoplays: a "Find more like this" button lists similar videos (YouTube's related ones and the nearest by embedding) only when pressed. The history page can be narrowed to the watched videos still unrated, each rated in place.
 
 ## 11. Milestones
 

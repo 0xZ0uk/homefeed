@@ -46,6 +46,7 @@ from homefeed_core import (
     ratings,
     saved_searches,
     scores,
+    similar,
     sponsorblock,
     tags,
     user_settings,
@@ -464,9 +465,19 @@ def search_history(
         history.DEFAULT_HISTORY_LIMIT
     ),
     offset: Annotated[int, Query(ge=0)] = 0,
+    unrated: Annotated[
+        bool, Query(description="Only videos I haven't rated, e.g. to rate them in a row")
+    ] = False,
 ) -> list[history.HistoryEntry]:
     """Videos I've played, most recently watched first, each with where I left off."""
-    return history.search_history(session, q, limit=limit, offset=offset)
+    return history.search_history(session, q, limit=limit, offset=offset, unrated=unrated)
+
+
+# Declared before `/history/{video_id}`, which would take "summary" for a (bad) video id.
+@app.get("/history/summary", tags=["watching"])
+def get_history_summary(session: SessionDep) -> history.HistorySummary:
+    """How many videos the history holds and how many of them I haven't rated."""
+    return history.history_summary(session)
 
 
 @app.get(
@@ -1376,6 +1387,10 @@ class VideoOut(BaseModel):
     channel_id: str
     channel_title: str
     channel_handle: str | None
+    channel_thumbnail_url: str | None = Field(
+        description="The channel's picture; null until the channel has been looked up "
+        "(subscribed to, or its page opened)"
+    )
     duration_seconds: int | None
     published_at: str | None = Field(description="Upload time, ISO 8601 UTC")
     thumbnail_url: str | None
@@ -1436,6 +1451,7 @@ def get_video(video_id: VideoId, player: PlaybackDep) -> VideoOut:
     with get_session_factory().begin() as session:
         videos.store_video(session, video)  # writes first, so it waits for the write lock
         video_tags = _tags_of(session, video_id)
+        stored = videos.get_stored_video(session, video_id)
     return VideoOut(
         id=video.id,
         title=video.title,
@@ -1443,6 +1459,7 @@ def get_video(video_id: VideoId, player: PlaybackDep) -> VideoOut:
         channel_id=video.channel_id,
         channel_title=video.channel_title,
         channel_handle=video.channel_handle,
+        channel_thumbnail_url=stored.channel_thumbnail_url if stored else None,
         duration_seconds=video.duration_seconds,
         published_at=(
             format_timestamp(video.published_at) if video.published_at is not None else None
@@ -1501,6 +1518,49 @@ def remove_video_tag(video_id: VideoId, slug: str, session: SessionDep) -> list[
     _require_stored_video(session, video_id)
     tags.remove_video_tag(session, video_id, slug)
     return _tags_of(session, video_id)
+
+
+class SimilarVideoOut(BaseModel):
+    video_id: str
+    title: str
+    duration_seconds: int | None
+    published_at: str | None = Field(description="Upload time, ISO 8601 UTC")
+    thumbnail_url: str | None
+    view_count: int | None
+    channel_id: str
+    channel_title: str
+    channel_thumbnail_url: str | None
+    watched: bool = Field(description="Always false: videos I've watched are left out")
+    reason: str = Field(
+        description='Why it is listed: "Related on YouTube" or "Similar to this video"'
+    )
+
+
+SIMILAR_ERRORS: dict[int | str, dict[str, Any]] = {
+    404: {"model": ErrorDetail, "description": "The video isn't known"},
+}
+
+
+@app.get("/videos/{video_id}/similar", tags=["videos"], responses=SIMILAR_ERRORS)
+def get_similar_videos(
+    video_id: VideoId,
+    session: SessionDep,
+    limit: Annotated[
+        int, Query(ge=1, le=similar.MAX_SIMILAR_LIMIT)
+    ] = similar.DEFAULT_SIMILAR_LIMIT,
+) -> list[SimilarVideoOut]:
+    """Videos like this one, best first: the ones YouTube suggested next to it (when it was
+    rated top tier) and the stored videos whose embeddings are closest to its own.
+
+    Computed when asked, for the watch page's "Find more like this"; nothing offers them
+    on its own. Watched and dismissed videos, muted or hidden channels and whatever the
+    feed filters out are left out, so the list is empty until videos have been analysed.
+    """
+    _require_stored_video(session, video_id)
+    return [
+        SimilarVideoOut.model_validate(vars(video))
+        for video in similar.similar_videos(session, video_id, limit)
+    ]
 
 
 @app.get("/tags/suggest", tags=["tags"])
