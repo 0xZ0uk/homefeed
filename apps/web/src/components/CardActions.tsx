@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ListCheck, ListPlus, ThumbsDown, ThumbsUp } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import { useQueueToggle } from "#/components/QueueButton";
 import { ScoreScale } from "#/components/ScoreScale";
@@ -12,6 +12,7 @@ import {
   PopoverTrigger,
 } from "#/components/ui/popover";
 import { ratedLabel } from "#/lib/card";
+import { SCORE_SCALE_HINT } from "#/lib/scores";
 import {
   UNDONE_MESSAGE,
   queuedMessage,
@@ -233,7 +234,8 @@ export function CardActions({
 /**
  * The button on a watched video's card to rate it, and then to change that
  * rating: "Rate it", or "You rated it 8" once rated. It opens a popover with
- * the rating scale; picking a face rates the video and closes it.
+ * the rating scale and what its ends mean; picking a face rates the video and
+ * closes it.
  */
 export function RateButton({
   title,
@@ -246,6 +248,7 @@ export function RateButton({
   onRate: (score: number) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const hintId = useId();
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
@@ -268,9 +271,13 @@ export function RateButton({
         <PopoverTitle className="text-sm font-semibold">
           How was it?
         </PopoverTitle>
+        <p id={hintId} className="text-xs text-muted-foreground">
+          {SCORE_SCALE_HINT}
+        </p>
         <ScoreScale
           value={rating}
           label={`Rate “${title}”`}
+          describedBy={hintId}
           onPick={(score) => {
             setOpen(false);
             if (score !== rating) onRate(score);
