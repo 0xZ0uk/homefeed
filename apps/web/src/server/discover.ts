@@ -136,10 +136,15 @@ const fetchChannelPreview = createServerFn({ method: "GET" })
     return uploads.videos;
   });
 
-/** Loaded when a suggestion's preview is opened, then kept for a few minutes. */
+/**
+ * Loaded when a suggestion's preview is opened, then kept for a few minutes.
+ * Asking YouTube is slow, so a failure is retried once and then shown, with a
+ * button to try again.
+ */
 export const channelPreviewQuery = (channelId: string) =>
   queryOptions({
     queryKey: ["channels", channelId, "preview"],
     queryFn: () => fetchChannelPreview({ data: { channelId } }),
     staleTime: 5 * 60 * 1000,
+    retry: 1,
   });
