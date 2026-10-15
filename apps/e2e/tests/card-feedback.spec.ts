@@ -73,6 +73,23 @@ test("Undo takes a press back", async ({ page, request }) => {
   await expect.poll(() => saved(request)).toBeNull();
 });
 
+test("Undo also takes a clearing back", async ({ page, request }) => {
+  await open(page, "/");
+  const less = cardButton(feedItem(page, video.title), "Less like this");
+  await less.click();
+  await expect.poll(() => saved(request)).toBe(-1);
+  await less.click();
+  await expect(less).toHaveAttribute("aria-pressed", "false");
+  await expect.poll(() => saved(request)).toBeNull();
+
+  await actionStatus(page, "Cleared")
+    .getByRole("button", { name: "Undo" })
+    .click();
+
+  await expect(less).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => saved(request)).toBe(-1);
+});
+
 test("feedback is still there after a reload", async ({ page, request }) => {
   await open(page, "/");
   await cardButton(feedItem(page, video.title), "Less like this").click();
