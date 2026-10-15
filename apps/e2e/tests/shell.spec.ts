@@ -1,3 +1,4 @@
+import { cardButton } from "./cards";
 import { API_URL } from "./env";
 import {
   BIRDWATCHING,
@@ -272,12 +273,9 @@ test("the queue is a sheet opened from the masthead", async ({ page }) => {
     .getByRole("button", { name: /^Queue/ });
   await expect(queueButton).toHaveAccessibleName("Queue");
 
-  // Queue two videos from the feed.
+  // Queue two videos from the feed, with the cards' "Later" buttons.
   for (const video of [first, second]) {
-    await feedItem(page, video.title)
-      .getByRole("button", { name: `More actions for ${video.title}` })
-      .click();
-    await page.getByRole("menuitem", { name: "Add to queue" }).click();
+    await cardButton(feedItem(page, video.title), "Later").click();
   }
   await expect(queueButton).toHaveAccessibleName("Queue, 2 videos");
 
