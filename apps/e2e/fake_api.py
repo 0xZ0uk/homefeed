@@ -12,7 +12,9 @@ Serves the real FastAPI app (`homefeed_api.main.app`) on 127.0.0.1:$E2E_API_PORT
 - a feed refresh that "polls" by storing the subscribed channels' uploads as candidates
   (the real poller would fetch RSS), so subscribing then building a feed works;
 - `POST /__e2e__/similar`, which embeds videos at given similarities to a seed video and
-  records what YouTube suggests next to it, for "Find more like this" (see `seed_similar`).
+  records what YouTube suggests next to it, for "Find more like this" (see `seed_similar`);
+- `POST /__e2e__/channel-picture`, which gives a channel a picture, as looking it up does
+  (the seeded channels have none).
 
 Run it with `uv run --package homefeed-api python fake_api.py`.
 """
@@ -27,7 +29,6 @@ import tempfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from urllib.parse import quote
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -87,12 +88,6 @@ BIRDS_VIDEOS = [
     ("bird0000001", "Spotting warblers in spring", 30),
     ("bird0000002", "Owls at night", 31),
 ]
-# Woodworking has a picture (an inline image, so nothing is fetched); Birdwatching has none
-# and shows its initial.
-WOOD_PICTURE = "data:image/svg+xml," + quote(
-    "<svg xmlns='http://www.w3.org/2000/svg' width='72' height='72'>"
-    "<rect width='72' height='72' fill='#8a5a2b'/></svg>"
-)
 # Tags as the LLM tagger would have stored them: (label, confidence) by video id.
 VIDEO_TAGS = {
     "wood0000002": [("workbench", 0.9), ("woodworking", 0.8), ("hand tools", 0.5)],
@@ -122,6 +117,11 @@ def build_app() -> "FastAPI":
         seed_similar(body["seed"], body["similarities"], body.get("related", []))
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
+    @app.post("/__e2e__/channel-picture", include_in_schema=False)
+    def e2e_channel_picture(body: dict[str, Any]) -> Response:
+        set_channel_picture(body["channel_id"], body["url"])
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
     return app
 
 
@@ -133,11 +133,11 @@ def make_gateway() -> "FakeGateway":
 
     now = datetime.now(UTC)
     gateway = FakeGateway()
-    for channel_id, title, handle, picture, uploads in [
-        (WOOD_ID, "Woodworking", "@wood", WOOD_PICTURE, WOOD_VIDEOS),
-        (BIRDS_ID, "Birdwatching", "@birds", None, BIRDS_VIDEOS),
+    for channel_id, title, handle, uploads in [
+        (WOOD_ID, "Woodworking", "@wood", WOOD_VIDEOS),
+        (BIRDS_ID, "Birdwatching", "@birds", BIRDS_VIDEOS),
     ]:
-        channel = make_channel(channel_id, title=title, handle=handle, thumbnail_url=picture)
+        channel = make_channel(channel_id, title=title, handle=handle)
         gateway.add_channel(
             channel,
             [
@@ -199,6 +199,19 @@ def seed_similar(seed: str, similarities: dict[str, float], related: list[str]) 
         for video_id, similarity in similarities.items():
             store_embedding(session, video_id, vector(similarity))
         record(session, related, source=RELATED, source_detail=seed)
+
+
+def set_channel_picture(channel_id: str, url: str) -> None:
+    """Give a channel a picture, as looking the channel up (subscribing, its page) stores it."""
+    from sqlalchemy import text
+
+    from homefeed_core.db import get_session_factory
+
+    with get_session_factory().begin() as session:
+        session.execute(
+            text("UPDATE channels SET thumbnail_url = :url WHERE id = :id"),
+            {"id": channel_id, "url": url},
+        )
 
 
 def reset_data(*, fresh: bool = False) -> None:

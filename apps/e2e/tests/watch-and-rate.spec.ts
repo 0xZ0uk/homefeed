@@ -1,3 +1,4 @@
+import { API_URL } from "./env";
 import {
   WOODWORKING,
   apiGet,
@@ -9,8 +10,18 @@ import {
 } from "./fixtures";
 
 const video = WOODWORKING.videos[1];
+// An inline image, so nothing is fetched.
+const PICTURE = `data:image/svg+xml,${encodeURIComponent(
+  "<svg xmlns='http://www.w3.org/2000/svg' width='72' height='72'><rect width='72' height='72' fill='#8a5a2b'/></svg>",
+)}`;
 
 test("watch a video and rate it", async ({ page, request }) => {
+  // The channel has a picture, as once it has been looked up.
+  const picture = await request.post(`${API_URL}/__e2e__/channel-picture`, {
+    data: { channel_id: WOODWORKING.id, url: PICTURE },
+  });
+  expect(picture.ok(), "giving the channel a picture").toBe(true);
+
   await open(page, "/");
   await feedItem(page, video.title)
     .getByRole("link", { name: video.title })
