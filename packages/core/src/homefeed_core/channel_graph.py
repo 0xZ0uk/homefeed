@@ -399,14 +399,11 @@ def _relations(session: Session, liked: Sequence[str]) -> dict[str, LikedRelatio
         {"ids": list(liked)},
     )
     priors = {channel_id: prior for channel_id, prior in rows}
-    return {
-        channel_id: "love"
-        if priors.get(channel_id) == "love"
-        else "like"
-        if channel_id in priors
-        else "rated"
-        for channel_id in liked
-    }
+    relations: dict[str, LikedRelation] = {}
+    for channel_id in liked:
+        prior = priors.get(channel_id)
+        relations[channel_id] = prior if prior in ("love", "like") else "rated"
+    return relations
 
 
 def _with_top_tags(session: Session, suggestions: list[SuggestedChannel]) -> list[SuggestedChannel]:

@@ -6,9 +6,9 @@ pasted URL through the Gateway and upserts the channel into `channels`; unsubscr
 removes the preferences but keeps the channel (its videos and ratings still refer to it).
 
 A channel is muted for good (`muted`) or until a time (`muted_until`, "Mute for a month":
-it comes back by itself, with nothing to undo); the ranker, the poller and the channel
-graph treat both as muted (`muted_sql`). A channel can also be on trial (`trial_until`,
-see homefeed_core.trials).
+it comes back by itself, with nothing to undo); the ranker, the poller, tag discovery and
+the channel graph treat both as muted (`muted_sql`). A channel can also be on trial
+(`trial_until`, see homefeed_core.trials).
 
 A keyword mute drops every video whose title or description contains the keyword (see
 `ranker.KeywordMutes` for the matching). Keywords are unique ignoring case.
