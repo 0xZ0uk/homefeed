@@ -114,6 +114,19 @@ def build(
         )
 
 
+def build_at(sessions: sessionmaker[Session], now: datetime) -> feeds.Feed:
+    """A feed built at `now`, with the candidates first seen an hour before `NOW` still
+    inside the candidate window."""
+    with sessions.begin() as session:
+        return feeds.build_feed(
+            session,
+            feed_date=TODAY,
+            settings=Settings(feed_size=15, feed_exploration_slots=0, feed_candidate_days=60),
+            rng=random.Random(0),
+            now=now,
+        )
+
+
 def test_build_feed_ranks_composes_and_stores(sessions: sessionmaker[Session]) -> None:
     feed = build(sessions, feed_date=TODAY)
 
@@ -143,6 +156,26 @@ def test_build_feed_ranks_composes_and_stores(sessions: sessionmaker[Session]) -
             "similarity_features",
         }
         assert feeds.get_feed(session, TODAY) == feed
+
+
+def test_a_channel_muted_for_a_time_is_left_out_until_the_mute_runs_out(
+    sessions: sessionmaker[Session],
+) -> None:
+    until = NOW + timedelta(days=30)
+    with sessions.begin() as session:
+        session.execute(
+            text("UPDATE channel_prefs SET muted_until = :until WHERE channel_id = :id"),
+            {"id": PLAIN, "until": until.strftime("%Y-%m-%dT%H:%M:%S.000Z")},
+        )
+        assert feeds.load_curation(session, now=NOW)[PLAIN].muted
+        assert feeds.load_curation(session, now=until - timedelta(seconds=1))[PLAIN].muted
+        assert not feeds.load_curation(session, now=until)[PLAIN].muted
+
+    muted = build(sessions)
+    later = build_at(sessions, until)
+
+    assert PLAIN not in {item.channel_id for item in muted.items}
+    assert PLAIN in {item.channel_id for item in later.items}
 
 
 def test_build_feed_stores_exploration_slots(sessions: sessionmaker[Session]) -> None:

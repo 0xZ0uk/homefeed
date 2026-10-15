@@ -22,12 +22,13 @@ from fastapi import (
 )
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from homefeed_core import (
     channel_graph,
+    channel_health,
     channel_hides,
     curation,
     exporter,
@@ -48,6 +49,7 @@ from homefeed_core import (
     scores,
     sponsorblock,
     tags,
+    trials,
     user_settings,
     videos,
     watch_events,
@@ -516,7 +518,23 @@ class ChannelPrefsInput(BaseModel):
 
     prior: curation.Prior | None = None
     pinned: bool | None = None
-    muted: bool | None = None
+    muted: bool | None = Field(
+        default=None,
+        description="Mute for good, or unmute (which also ends a mute for a time)",
+    )
+    mute_days: int | None = Field(
+        default=None,
+        ge=1,
+        le=curation.MAX_MUTE_DAYS,
+        description="Mute for this many days: the channel counts as muted until then and "
+        "comes back by itself (`muted_until`). Replaces a mute for good. Not with `muted`.",
+    )
+
+    @model_validator(mode="after")
+    def one_kind_of_mute(self) -> "ChannelPrefsInput":
+        if self.muted is not None and self.mute_days is not None:
+            raise ValueError("Give either muted or mute_days, not both")
+        return self
 
 
 CHANNEL_NOT_FOUND: dict[int | str, dict[str, Any]] = {
@@ -526,8 +544,44 @@ CHANNEL_NOT_FOUND: dict[int | str, dict[str, Any]] = {
 
 @app.get("/channels", tags=["channels"])
 def list_channels(session: SessionDep) -> list[curation.SubscribedChannel]:
-    """All subscribed channels with their preferences, pinned first, then by title."""
+    """All subscribed channels with their preferences, pinned first, then by title.
+
+    `trial_until` is set for a channel on trial, `muted_until` while it is muted for a
+    time that hasn't run out."""
     return curation.list_channels(session)
+
+
+class ChannelHealthOut(BaseModel):
+    channel_id: str
+    last_watched_at: str | None = Field(
+        description="When a video of the channel was last played or rated, ISO 8601 UTC; "
+        "null if never"
+    )
+    rating_count: int = Field(description="How many of the channel's videos are rated")
+    average_score: float | None = Field(
+        description="Their average score, 1 to 10; null without ratings"
+    )
+    picks: int = Field(
+        description="Distinct videos of the channel in feeds built in the last `days` days"
+    )
+    watched_picks: int = Field(description="Of those picks, how many were played or rated")
+
+
+# Registered before `GET /channels/{channel_id}`, which would otherwise take "health".
+@app.get("/channels/health", tags=["channels"])
+def list_channel_health(
+    session: SessionDep,
+    days: Annotated[
+        int, Query(ge=1, le=365, description="How many days of feeds count as picks")
+    ] = channel_health.PICKS_WINDOW_DAYS,
+) -> list[ChannelHealthOut]:
+    """How each subscribed channel is doing, by title: how many of its videos the feed
+    picked lately and how many of those were watched, when it was last watched, and how
+    its rated videos scored. For finding subscriptions that keep showing up unwatched."""
+    return [
+        ChannelHealthOut.model_validate(health, from_attributes=True)
+        for health in channel_health.channel_health(session, days=days)
+    ]
 
 
 @app.post(
@@ -565,9 +619,14 @@ def subscribe_channel(
 def update_channel(
     channel_id: ChannelId, body: ChannelPrefsInput, session: SessionDep
 ) -> curation.SubscribedChannel:
-    """Change a subscribed channel's prior, pin or mute."""
+    """Change a subscribed channel's prior, pin or mute (for good, or for some days)."""
     channel = curation.update_channel(
-        session, channel_id, prior=body.prior, pinned=body.pinned, muted=body.muted
+        session,
+        channel_id,
+        prior=body.prior,
+        pinned=body.pinned,
+        muted=body.muted,
+        mute_days=body.mute_days,
     )
     if channel is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Channel not subscribed")
@@ -584,6 +643,65 @@ def unsubscribe_channel(channel_id: ChannelId, session: SessionDep) -> Response:
     """Unsubscribe from a channel, dropping its preferences."""
     if not curation.unsubscribe(session, channel_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Channel not subscribed")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+TRIAL_NOT_FOUND: dict[int | str, dict[str, Any]] = {
+    404: {"model": ErrorDetail, "description": "The channel is not on trial"}
+}
+
+
+@app.post(
+    "/channels/{channel_id}/trial",
+    tags=["channels"],
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        200: {"model": curation.SubscribedChannel, "description": "Already subscribed"},
+        404: {"model": ErrorDetail, "description": "The channel isn't known"},
+    },
+)
+def start_channel_trial(
+    channel_id: ChannelId, session: SessionDep, response: Response
+) -> curation.SubscribedChannel:
+    """Subscribe to a channel on a trial of 14 days ("Try for 2 weeks").
+
+    The channel must be known (featured by a channel, or fetched with
+    `GET /channels/{channel_id}`). The trial ends at `trial_until`; the daily worker job
+    then keeps the channel if a video of it was rated 7 or higher since the trial began,
+    and otherwise unsubscribes and records a `dismissed` hide. A new subscription clears
+    the channel's hide. A channel that is already subscribed, on trial or not, is
+    returned as it is with 200.
+    """
+    started = trials.start_trial(session, channel_id)
+    if started is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Channel not found")
+    channel, created = started
+    if not created:
+        response.status_code = status.HTTP_200_OK
+    return channel
+
+
+@app.post("/channels/{channel_id}/trial/keep", tags=["channels"], responses=TRIAL_NOT_FOUND)
+def keep_channel_trial(channel_id: ChannelId, session: SessionDep) -> curation.SubscribedChannel:
+    """Keep a channel on trial: it becomes a plain subscription (`trial_until` is cleared)."""
+    channel = trials.keep_trial(session, channel_id)
+    if channel is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Channel not on trial")
+    return channel
+
+
+@app.delete(
+    "/channels/{channel_id}/trial",
+    tags=["channels"],
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=TRIAL_NOT_FOUND,
+)
+def end_channel_trial(channel_id: ChannelId, session: SessionDep) -> Response:
+    """End a trial now: unsubscribe from the channel and record a `dismissed` hide, so
+    it isn't suggested again right away (what the daily job does to a trial that earned
+    no keep)."""
+    if not trials.end_trial(session, channel_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Channel not on trial")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -1892,8 +2010,8 @@ def get_discovery_videos(
 
 class ChannelHideInput(BaseModel):
     kind: channel_hides.HideKind = Field(
-        description="dismissed removes the channel from Discover suggestions; blocked "
-        "also keeps all of its videos out of the feed"
+        description='dismissed ("Not now") removes the channel from Discover suggestions; '
+        'blocked ("Hide channel") also keeps all of its videos out of the feed'
     )
 
 
@@ -1907,9 +2025,10 @@ def list_channel_hides(session: SessionDep) -> list[channel_hides.ChannelHide]:
 def hide_channel(
     channel_id: ChannelId, body: ChannelHideInput, session: SessionDep
 ) -> channel_hides.ChannelHide:
-    """Hide a channel from Discover (`dismissed`) or also from the feed (`blocked`).
-    Hiding again changes the kind. The channel must be known (subscribed, featured by a
-    channel, or fetched with `GET /channels/{channel_id}`). Subscribing clears the hide."""
+    """Hide a channel from Discover (`dismissed`, "Not now") or also from the feed
+    (`blocked`, "Hide channel"). Hiding again changes the kind. The channel must be known
+    (subscribed, featured by a channel, or fetched with `GET /channels/{channel_id}`).
+    Subscribing clears the hide."""
     hide = channel_hides.hide(session, channel_id, body.kind)
     if hide is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Channel not found")

@@ -352,7 +352,7 @@ def _rank_pool(
     """Rank the recent candidate pool (only the candidates `keep` accepts, if given),
     best first, leaving out `exclude`d videos."""
     user = get_user_settings(session, settings)
-    curation = load_curation(session)
+    curation = load_curation(session, now=now)
     pool = load_rank_candidates(session, since=now - timedelta(days=settings.feed_candidate_days))
     # Uploads of channels unsubscribed since they were polled no longer belong.
     pool = [c for c in pool if c.source != SUBSCRIPTION or c.channel_id in curation]
@@ -492,10 +492,20 @@ def dismiss_feed_item(
     return get_feed_item(session, item_id)
 
 
-def load_curation(session: Session) -> dict[str, ChannelCuration]:
-    """Channel preferences by channel id, for the ranker and composer. A blocked channel
-    (see `channel_hides`) counts as muted, keeping its other preferences if subscribed."""
-    rows = session.execute(text("SELECT channel_id, prior, pinned, muted FROM channel_prefs"))
+def load_curation(session: Session, *, now: datetime | None = None) -> dict[str, ChannelCuration]:
+    """Channel preferences by channel id, for the ranker and composer. A channel counts as
+    muted while it is muted for good or until a time still ahead of `now` (default: the
+    current time), and so does a blocked one (see `channel_hides`), keeping its other
+    preferences if subscribed."""
+    rows = session.execute(
+        text(
+            f"""
+            SELECT p.channel_id, p.prior, p.pinned, {curation_prefs.muted_sql("p")}
+            FROM channel_prefs AS p
+            """
+        ),
+        {"now": format_timestamp(now or datetime.now(UTC))},
+    )
     result = {
         channel_id: ChannelCuration(prior=prior, pinned=bool(pinned), muted=bool(muted))
         for channel_id, prior, pinned, muted in rows
