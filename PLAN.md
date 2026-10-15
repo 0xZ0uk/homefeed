@@ -203,7 +203,7 @@ similarity = 0.5 * (affinity(max_sim_top) - affinity(max_sim_bottom)),
 
 Before a model exists, `alpha = 0` and `model_score = 0`. Every scored item carries a breakdown `{model, alpha, channel, similarity, tags: {...}}` whose parts sum to `final`, plus the similarity features it came from (max, mean and nearest video for each tier set).
 
-**Feed composition.** Default size 15. Order: pins first (new uploads from pinned channels), then exploration slots (default 3), then top-scored items, with at most 2 items per channel. Exploration uses Thompson sampling over per-channel `Beta(good + 1, not_good + 1)` posteriors (good = 6 or higher), restricted to channels with fewer than 5 ratings or never-rated sources. Estimate each item's selection probability by Monte Carlo (e.g. 500 draws) and store it.
+**Feed composition.** Default size 15. Order: pins first (new uploads from pinned channels), then exploration slots (default 3), then top-scored items, with at most 2 items per channel. Exploration uses Thompson sampling over per-channel `Beta(good + 1, not_good + 1)` posteriors (good = 6 or higher), restricted to channels with fewer than 5 ratings or never-rated sources. Estimate each item's selection probability by Monte Carlo (e.g. 500 draws) and store it. No followed topic takes over the feed: at most `ceil(max_topic_share * size)` picks may share a topic (the tags of an item's breakdown with a boost; `FEED_MAX_TOPIC_SHARE`, default 0.4, a user setting). An item that would go over is deferred, and deferred items fill the places nothing else can, so the cap never leaves the feed short; pins are never deferred but count towards their topics.
 
 **Explanations.** One line per item derived from its largest positive breakdown term and its source, e.g. "Related to “X”, which you rated 8 · channel you love", "New from your subscriptions · similar to “X”, which you wanted more of" or "Exploring: new channel · from your 'woodworking' search". It is shown on every card.
 
@@ -221,7 +221,7 @@ Store the score as an integer (`7`) and the numeric value alongside it.
 
 | Area | Endpoints |
 | --- | --- |
-| Feed | `GET /feed/today`, `GET /feed/{date}`, `GET /feeds` (history), `POST /feed/refresh`, `POST /feed-items/{id}/dismiss` `{reason?}`, `DELETE /feed-items/{id}/dismiss` (undo) |
+| Feed | `GET /feed/today`, `GET /feed/{date}`, `GET /feeds` (history), `POST /feed/refresh`, `POST /feeds/{id}/more` (the next page of picks), `GET /feeds/wildcards?limit=3` (videos from outside the topics followed, for the end of the day), `POST /feed-items/{id}/dismiss` `{reason?}`, `DELETE /feed-items/{id}/dismiss` (undo) |
 | Videos | `GET /videos/{id}`, `GET /videos/{id}/manifest.mpd`, `GET /videos/{id}/media/{itag}` (Range proxy), `GET /videos/{id}/segments` (SponsorBlock), `GET /videos/{id}/similar` (only when asked), `POST /resolve` `{url}` |
 | Ratings and watching | `GET /ratings/{video_id}`, `PUT /ratings/{video_id}` `{score}`, `DELETE /ratings/{video_id}`, `PUT /videos/{video_id}/feedback` `{signal}` (1 or -1), `DELETE /videos/{video_id}/feedback`, `POST /watch-events` `{video_id, event_type, position, duration}` |
 | Library | `GET/POST/PATCH/DELETE /queue`, `GET /history?q=&unrated=`, `GET /history/summary` (watched and unrated counts), `/playlists` CRUD |
@@ -235,6 +235,8 @@ Auth lives in the web app (single password, session cookie). The API binds to th
 ## 10. Frontend routes
 
 `/` home feed · `/watch/$videoId` · `/queue` · `/history` · `/curation` (tabs: channels, tags, mutes, searches, sources) · `/discover` · `/insights` · `/settings` · `/status` · `/login`.
+
+Today (`/`) is the day's feed in two lanes, "New to you" (picks from channels I don't follow, topped by the Discovery carousel) and "From your channels", under one bar of filters by intent (new to me, quick, 10–30 min, deep dives) and a sort menu; both lanes say why they are empty. Under its header, a strip names the five topics most of today's picks are about, with how many picks carry each, the mix the next feed will be built with and a "Rebalance" popover: the dial (Familiar, Balanced or Adventurous: discovery slots and the most of a feed one topic may take, saved as settings) and the boost of each followed tag; both apply to the next feed, which it offers to build. With no feed yet, Today still has something to show: when the next feed comes, a button to build it now, what is left unwatched of the last feed and the queue. The feed is finite: after the last card, once "Show more" has nothing more, it ends with "That's today." and a button that shows three wildcards, videos from outside the topics I follow, from further back than the feed looks.
 
 Home feed items show thumbnail, channel avatar, title, channel with the length in words, duration, view count, upload age, the reason it is there on the card itself (with a "Details" button for the score breakdown), chips (new to you when the channel is not subscribed, up to three topic tags, "Deep dive", "Likely clickbait"), and, always visible, quick actions: "More like this", "Less like this" and "Later" (the watch queue), whose outcome is said in a status line with an Undo. Watched and dismissed cards say so in words (a bar along the thumbnail shows how far you got), and a watched card can be rated in place. The watch page shows chapters and description, skips SponsorBlock segments, saves resume position, and ends in the rating prompt. It never suggests videos on its own and never autoplays: a "Find more like this" button lists similar videos (YouTube's related ones and the nearest by embedding) only when pressed. The history page can be narrowed to the watched videos still unrated, each rated in place.
 
@@ -291,7 +293,7 @@ Test each module through its public interface; assert behavior, not internals.
 | Module | What to test |
 | --- | --- |
 | `ranker` | Filters remove Shorts, muted channels/keywords, out-of-range durations; channel score moves from prior toward evidence as ratings grow; alpha is 0 with no ratings; breakdown sums to the final score |
-| `composer` | Exact feed size; pins always included; per-channel cap; exploration slot count; probabilities recorded; deterministic with a seeded rng |
+| `composer` | Exact feed size; pins always included; per-channel cap; topic cap (deferred picks fill the feed); exploration slot count; probabilities recorded; deterministic with a seeded rng |
 | `trainer` | Score → value mapping across the 1 to 10 range; implicit weights; time decay; pinned items excluded; worse model not promoted; rollback works (use synthetic histories with a learnable pattern) |
 | `candidates` | Dedup across sources; source attribution; one failing source doesn't fail the run (fake sources) |
 | `enricher` | Cache hits skip work; version change recomputes; missing captions handled (stub embedding/LLM providers) |

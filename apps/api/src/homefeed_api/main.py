@@ -2164,15 +2164,42 @@ def get_discovery_videos(
     """The best-ranked candidates from outside my subscriptions (related videos, featured
     channels, tag and saved searches, external sources), one per channel, best first.
 
-    Ranked like the feed, so watched, dismissed and filtered videos never show; videos of
-    subscribed channels and everything in today's feed are left out too. Computed on
+    Ranked like the feed, so watched, dismissed and filtered videos never show, and no
+    followed topic takes more than its share; videos of subscribed channels and everything
+    in today's feed are left out too. Computed on each request, not stored.
+    """
+    return [_discovery_item_out(item) for item in feeds.discover(session, size=limit)]
+
+
+def _discovery_item_out(item: feeds.DiscoveryItem) -> DiscoveryItemOut:
+    return DiscoveryItemOut.model_validate(
+        {**vars(item), "breakdown": item.breakdown.to_dict()}, from_attributes=True
+    )
+
+
+@app.get("/feeds/wildcards", tags=["feed"])
+def get_wildcards(
+    session: SessionDep,
+    limit: Annotated[int, Query(ge=1, le=feeds.WILDCARD_POOL)] = feeds.WILDCARD_SIZE,
+) -> list[DiscoveryItemOut]:
+    """A few videos from outside the topics I follow, for the end of the day's feed
+    ("Show 3 wildcards"). Each says "Wildcard: outside the topics you follow".
+
+    They come from channels I don't subscribe to and haven't hidden, share no tag with the
+    tags I follow or mute, and pass the filters of the feed (not watched or dismissed, no
+    shorts or live streams, within the duration bounds, no muted keywords). They look back
+    30 days, further than the feed does, as the end of the feed is where everything from
+    its own window has been shown. Videos in today's feed are left out, and so are the
+    ones the Discovery carousel shows (`GET /discover/videos`), so the page doesn't repeat
+    itself. Videos with tags and an embedding are preferred, and the picks are drawn from
+    the 20 most like what I rated well (or newest): at random, but the same all day for as
+    long as the pool is. Fewer than `limit`, or none, when there aren't enough. Computed on
     each request, not stored.
     """
+    in_discovery = {item.video_id for item in feeds.discover(session)}
     return [
-        DiscoveryItemOut.model_validate(
-            {**vars(item), "breakdown": item.breakdown.to_dict()}, from_attributes=True
-        )
-        for item in feeds.discover(session, size=limit)
+        _discovery_item_out(item)
+        for item in feeds.wildcards(session, size=limit, exclude=in_discovery)
     ]
 
 
@@ -2377,6 +2404,10 @@ class UserSettingsOut(BaseModel):
     feed_exploration_slots: int = Field(
         description="Feed slots for channels with few or no ratings"
     )
+    feed_max_topic_share: float = Field(
+        description="The most of a feed one followed topic may take, as a share of its size "
+        "(0.1 to 1); 1 is no limit"
+    )
     feed_min_duration_seconds: int | None = Field(description="Shortest video; null: no bound")
     feed_max_duration_seconds: int | None = Field(description="Longest video; null: no bound")
     feed_refresh_time: str = Field(description="Local time the daily feed is built, HH:MM")
@@ -2422,6 +2453,7 @@ class SettingsChanges(BaseModel):
 
     feed_size: int | None = None
     feed_exploration_slots: int | None = None
+    feed_max_topic_share: float | None = None
     feed_min_duration_seconds: int | None = None
     feed_max_duration_seconds: int | None = None
     feed_refresh_time: dt.time | None = Field(default=None, description="HH:MM")
@@ -2451,6 +2483,7 @@ def _user_settings_out(values: user_settings.UserSettings) -> UserSettingsOut:
     return UserSettingsOut(
         feed_size=values.feed_size,
         feed_exploration_slots=values.feed_exploration_slots,
+        feed_max_topic_share=values.feed_max_topic_share,
         feed_min_duration_seconds=values.feed_min_duration_seconds,
         feed_max_duration_seconds=values.feed_max_duration_seconds,
         feed_refresh_time=values.feed_refresh_time.strftime("%H:%M"),

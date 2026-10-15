@@ -31,13 +31,13 @@ import { cn } from "#/lib/utils";
 import { discoveryVideosQuery, type DiscoveryVideo } from "#/server/discover";
 
 /**
- * The top of the home page: ten videos from outside the subscriptions, two at
- * a time (one on narrow screens), in a row that scrolls sideways a page at a
- * time. It moves on by itself every few seconds, wrapping back to the start,
- * but holds still while a video is hovered or focused, when paused with its
- * button, and for people who prefer reduced motion (they can still start it).
- * It's left out while the videos load, when there are none, and if they fail:
- * the feed below matters more.
+ * The shelf at the top of the home page's "New to you" lane: ten videos from
+ * outside the subscriptions, two at a time (one on narrow screens), in a row
+ * that scrolls sideways a page at a time. It moves on by itself every few
+ * seconds, wrapping back to the start, but holds still while a video is hovered
+ * or focused, when paused with its button, and for people who prefer reduced
+ * motion (they can still start it). It's left out while the videos load, when
+ * there are none, and if they fail: the feed below matters more.
  *
  * Each video is a card like the feed's: why it's here with a "Details" button,
  * chips, and quick actions to steer the feed ("More like this", "Less like
@@ -100,9 +100,10 @@ function Carousel({ videos, now }: { videos: DiscoveryVideo[]; now: Date }) {
       className="flex flex-col gap-3 pt-3"
     >
       <div className="relative flex items-center gap-2">
-        <h2 id={headingId} className="mr-auto text-xl font-bold">
+        {/* An h3: the shelf sits under the lane's h2. */}
+        <h3 id={headingId} className="mr-auto text-lg font-bold">
           Discovery
-        </h2>
+        </h3>
         <Button
           variant="ghost"
           size="icon-lg"

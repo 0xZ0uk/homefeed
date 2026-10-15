@@ -63,7 +63,7 @@ test("dismiss a feed item with a reason", async ({ page, request }) => {
   // Saved: gone after a reload too, with its reason recorded.
   await page.reload();
   await waitForHydration(page);
-  await expect(feedList(page)).toBeVisible();
+  await expect(feedList(page).first()).toBeVisible();
   await expect(feedItem(page, video.title)).toHaveCount(0);
   const { item: saved } = await stored(request);
   expect(saved.dismissed_at).toBeTruthy();

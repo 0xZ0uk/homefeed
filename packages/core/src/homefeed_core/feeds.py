@@ -17,13 +17,15 @@ button), leaving out videos already in it. `dismiss_feed_item` hides an item fro
 user with an optional reason; the video is then left out of every later feed and counts
 as a weak negative for training. `undismiss_feed_item` takes that back. `discover` ranks
 the pool the same way for the home page's Discovery carousel: the best picks from outside
-the subscriptions, not stored.
+the subscriptions, not stored. `wildcards` picks from the same pool a few videos on topics
+the user doesn't follow, for the closing block of the home page, also not stored.
 
 A date can have several feeds (each refresh adds one, so dismissals and what was shown
 stay on record); the feed for a date is the latest one built for it. Dates are local
 calendar dates, like `FEED_REFRESH_TIME`, in the user's time zone (see `local_today`).
 
-The feed size, exploration slots and duration bounds are user settings (see
+The feed size, exploration slots, the most of a feed one topic may take (`feed_max_topic_share`,
+see homefeed_core.composer) and duration bounds are user settings (see
 homefeed_core.user_settings): stored values over `settings`.
 
 History sources:
@@ -46,7 +48,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from homefeed_core import channel_hides, poller, watch_events
 from homefeed_core import curation as curation_prefs
-from homefeed_core.candidates import SUBSCRIPTION, list_candidates
+from homefeed_core.candidates import SUBSCRIPTION, TAG, list_candidates
 from homefeed_core.composer import (
     ChannelRatings,
     ComposeSettings,
@@ -276,15 +278,15 @@ def discover(
     by related videos, featured channels, tag searches, saved searches and external
     sources), one per channel, best first.
 
-    Ranking is the feed's, so watched, dismissed and filtered videos never show. Videos
-    of subscribed channels and every video in today's feed (dismissed ones included)
-    are left out too, so the carousel doesn't repeat the feed. Nothing is stored and
-    there's no randomness: the picks change only when the pool or the ranking does."""
+    Ranking is the feed's, so watched, dismissed and filtered videos never show, and
+    no topic takes more than its share (`feed_max_topic_share`). Videos of subscribed
+    channels and every video in today's feed (dismissed ones included) are left out too,
+    so the carousel doesn't repeat the feed. Nothing is stored and there's no
+    randomness: the picks change only when the pool or the ranking does."""
     settings = settings or get_settings()
     now = now or datetime.now(UTC)
-    in_todays_feed = _feed_video_ids(
-        session, local_today(now, get_user_settings(session, settings).tz)
-    )
+    user = get_user_settings(session, settings)
+    in_todays_feed = _feed_video_ids(session, local_today(now, user.tz))
     subscribed = set(curation_prefs.subscribed_channel_ids(session))
     ranking = _rank_pool(
         session,
@@ -296,7 +298,12 @@ def discover(
     slots = _compose(
         session,
         ranking,
-        ComposeSettings(size=size, per_channel_cap=1, exploration_slots=0),
+        ComposeSettings(
+            size=size,
+            per_channel_cap=1,
+            exploration_slots=0,
+            max_topic_share=user.feed_max_topic_share,
+        ),
         random.Random(0),  # ties only; no exploration
     )
     return _discovery_items(session, slots)
@@ -347,6 +354,92 @@ def _discovery_items(session: Session, slots: Sequence[FeedSlot]) -> list[Discov
     return items
 
 
+# Videos in the closing block of the home page, "Show 3 wildcards".
+WILDCARD_SIZE = 3
+# The wildcards are drawn from this many of the best candidates.
+WILDCARD_POOL = 20
+# How many days back they look for candidates: further than the feed does, since the
+# closing block comes once "Show more" has shown everything in the feed's own window.
+WILDCARD_DAYS = 30
+WILDCARD_EXPLANATION = "Wildcard: outside the topics you follow"
+
+
+def wildcards(
+    session: Session,
+    *,
+    size: int = WILDCARD_SIZE,
+    exclude: Collection[str] = (),
+    settings: Settings | None = None,
+    now: datetime | None = None,
+) -> list[DiscoveryItem]:
+    """Up to `size` videos from outside everything the feed is built around, for the end
+    of the day's feed: a nudge to look past the usual.
+
+    A candidate qualifies when it passes the feed's filters (so it is not watched or
+    dismissed, a short, live, outside the duration bounds or muted by a keyword), is
+    not in today's feed or among the `exclude`d videos (what else the page shows), comes
+    from a channel that is neither subscribed nor hidden, and shares no tag with the tags
+    I follow or mute (tag searches, which exist to find a followed tag's videos, don't
+    count as candidates at all). They look back `WILDCARD_DAYS` days, further than the
+    feed does: once "Show more" has nothing more, every candidate of the feed's window is
+    in the feed, and the wildcards are what lies beyond it. The qualifying channels' best
+    videos, one per channel, are ranked: those with tags and an embedding first, since
+    only they are known to be outside my topics and to suit my taste, then by similarity
+    to the videos I rated well, then newest first. The picks are a random draw from the
+    best `WILDCARD_POOL`, seeded with the date so they stay the same all day for as long
+    as the pool does, and come back best first. Nothing is stored."""
+    settings = settings or get_settings()
+    now = now or datetime.now(UTC)
+    user = get_user_settings(session, settings)
+    today = local_today(now, user.tz)
+    subscribed = set(curation_prefs.subscribed_channel_ids(session))
+    hidden = {hide.channel_id for hide in channel_hides.list_hides(session)}
+    ranking = _rank_pool(
+        session,
+        settings=settings,
+        now=now,
+        exclude=_feed_video_ids(session, today) | set(exclude),
+        candidate_days=WILDCARD_DAYS,
+        keep=lambda c: (
+            c.source not in (SUBSCRIPTION, TAG)
+            and c.channel_id not in subscribed
+            and c.channel_id not in hidden
+        ),
+    )
+    video_tags = get_video_tags(session, [item.candidate.video_id for item in ranking.scored])
+    weighted = {s.tag_id for s in curation_prefs.list_tag_subscriptions(session) if s.weight != 0}
+    outside = [
+        item
+        for item in ranking.scored
+        if not any(tag.tag_id in weighted for tag in video_tags.get(item.candidate.video_id, ()))
+    ]
+
+    def known(item: ScoredCandidate) -> int:
+        """How much is known of the video: whether it has tags, and an embedding."""
+        return (item.candidate.video_id in video_tags) + (
+            item.breakdown.similarity_features is not None
+        )
+
+    # Each sort keeps the order of the one before it for ties: newest, then similar, then known.
+    outside.sort(key=lambda item: item.candidate.published_at or "", reverse=True)
+    outside.sort(key=lambda item: item.breakdown.similarity, reverse=True)
+    outside.sort(key=known, reverse=True)
+    best: list[ScoredCandidate] = []
+    channels: set[str] = set()
+    for item in outside:
+        if item.candidate.channel_id not in channels and len(best) < WILDCARD_POOL:
+            channels.add(item.candidate.channel_id)
+            best.append(item)
+    drawn = random.Random(f"wildcards:{today.isoformat()}").sample(
+        range(len(best)), k=min(size, len(best))
+    )
+    slots = [
+        FeedSlot(item=best[index], position=position, explanation=WILDCARD_EXPLANATION)
+        for position, index in enumerate(sorted(drawn))
+    ]
+    return _discovery_items(session, slots)
+
+
 def _rank_and_compose(
     session: Session,
     *,
@@ -363,7 +456,11 @@ def _rank_and_compose(
     slots = _compose(
         session,
         ranking,
-        ComposeSettings(size=user.feed_size, exploration_slots=user.feed_exploration_slots),
+        ComposeSettings(
+            size=user.feed_size,
+            exploration_slots=user.feed_exploration_slots,
+            max_topic_share=user.feed_max_topic_share,
+        ),
         rng or random.Random(),
     )
     return slots, len(ranking.scored), ranking.model_version
@@ -383,12 +480,15 @@ def _rank_pool(
     now: datetime,
     exclude: Collection[str],
     keep: Callable[[RankCandidate], bool] | None = None,
+    candidate_days: int | None = None,
 ) -> _Ranking:
     """Rank the recent candidate pool (only the candidates `keep` accepts, if given),
-    best first, leaving out `exclude`d videos."""
+    best first, leaving out `exclude`d videos. The pool is what entered it in the last
+    `feed_candidate_days` days, or `candidate_days` if given."""
     user = get_user_settings(session, settings)
     curation = load_curation(session, now=now)
-    pool = load_rank_candidates(session, since=now - timedelta(days=settings.feed_candidate_days))
+    days = settings.feed_candidate_days if candidate_days is None else candidate_days
+    pool = load_rank_candidates(session, since=now - timedelta(days=days))
     # Uploads of channels unsubscribed since they were polled no longer belong.
     pool = [c for c in pool if c.source != SUBSCRIPTION or c.channel_id in curation]
     if keep is not None:

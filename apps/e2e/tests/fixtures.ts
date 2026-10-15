@@ -104,9 +104,24 @@ export async function waitForHydration(page: Page) {
   });
 }
 
-/** Today's feed, as the ordered list on the home page. */
+/**
+ * Today's feed, as the ordered lists on the home page: one for each lane, "New
+ * to you" and "From your channels" (a lane with no videos has no list). Look
+ * for a card or count them across both; the lists are two, so a visibility
+ * check wants `.first()`.
+ */
 export function feedList(page: Page) {
-  return page.getByRole("list", { name: "Feed" });
+  return page.getByRole("list", { name: /^(New to you|From your channels)$/ });
+}
+
+/**
+ * A name made of a label and words only a screen reader gets, in a visually
+ * hidden tail ("New to you" and ", 4 videos"). Playwright reads the tail with a
+ * space before it, which a browser's accessibility tree may not have.
+ */
+export function withTail(label: string, tail: string): RegExp {
+  const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`^${escape(label)} ?, ${escape(tail)}$`);
 }
 
 /** The feed entry whose title is `title`. */

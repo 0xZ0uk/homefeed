@@ -11,6 +11,12 @@ Serves the real FastAPI app (`homefeed_api.main.app`) on 127.0.0.1:$E2E_API_PORT
   subscribed (found as related to a Woodworking video) and the LLM tagger's scores for it
   and for a subscribed video, then builds a new feed for today, and one more video from
   another channel that isn't subscribed, found after that, so it's Discovery's;
+- `POST /__e2e__/pool`, for the wildcard specs: adds outside videos found as related to a
+  Woodworking video three weeks ago, one channel each and untagged. That is too long ago
+  for the feed (or Discovery) to have them, so they are what the wildcards draw from;
+- `POST /__e2e__/duration`, which sets a video's length, to have a short one on hand;
+- `POST /__e2e__/yesterday`, which moves every feed back a day, as if today's hadn't been
+  built yet;
 - `POST /__e2e__/reset`, which recreates the database, subscribes to both channels,
   stores their uploads as candidates (with LLM tags on some, see `VIDEO_TAGS`) and
   builds today's feed. Tests call it first. `?fresh=true` leaves it a fresh install
@@ -133,6 +139,21 @@ def build_app() -> "FastAPI":
         seed_outside()
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
+    @app.post("/__e2e__/pool", include_in_schema=False)
+    def e2e_pool(count: int = 6) -> Response:
+        seed_pool(count)
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.post("/__e2e__/duration", include_in_schema=False)
+    def e2e_duration(body: dict[str, Any]) -> Response:
+        set_duration(body["video_id"], int(body["seconds"]))
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.post("/__e2e__/yesterday", include_in_schema=False)
+    def e2e_yesterday() -> Response:
+        move_feeds_back_a_day()
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
     @app.post("/__e2e__/reset", include_in_schema=False)
     def e2e_reset(fresh: bool = False, noisy: bool = False) -> Response:
         reset_data(fresh=fresh, noisy=noisy)
@@ -197,6 +218,62 @@ def seed_outside() -> None:
         feeds.build_feed(session, rng=random.Random(0))
         videos.store_video(session, discovery)
         record(session, [discovery.id], source=CHANNEL_GRAPH, source_detail=WOOD_ID)
+
+
+def seed_pool(count: int) -> None:
+    """Add `count` videos of channels that aren't subscribed (`Pool 1`, `Pool 2`, ...), found
+    as related to a Woodworking video three weeks ago and untagged. The feed only looks a
+    week back, so it never has them, not even once "Show more" has nothing more; the
+    wildcards look further."""
+    from homefeed_core import videos
+    from homefeed_core.candidates import RELATED, record
+    from homefeed_core.db import get_session_factory
+    from homefeed_core.gateway.fake import make_channel, make_video
+
+    found = datetime.now(UTC) - timedelta(days=21)
+    with get_session_factory().begin() as session:
+        for n in range(1, count + 1):
+            video = make_video(
+                f"pool{n:07d}",
+                channel=make_channel(
+                    f"UCpool{n:018d}", title=f"Pool channel {n}", handle=f"@pool{n}"
+                ),
+                title=f"Pool video {n}",
+                published_at=found - timedelta(hours=n),
+                duration_seconds=900 + 30 * n,
+                view_count=100 * n,
+            )
+            videos.store_video(session, video)
+            record(
+                session,
+                [video.id],
+                source=RELATED,
+                source_detail=WOOD_VIDEOS[0][0],
+                now=found,
+            )
+
+
+def set_duration(video_id: str, seconds: int) -> None:
+    """Give a video a length, as enriching it would."""
+    from sqlalchemy import text
+
+    from homefeed_core.db import get_session_factory
+
+    with get_session_factory().begin() as session:
+        session.execute(
+            text("UPDATE videos SET duration_seconds = :seconds WHERE id = :id"),
+            {"id": video_id, "seconds": seconds},
+        )
+
+
+def move_feeds_back_a_day() -> None:
+    """Date every feed a day earlier, so there is none for today."""
+    from sqlalchemy import text
+
+    from homefeed_core.db import get_session_factory
+
+    with get_session_factory().begin() as session:
+        session.execute(text("UPDATE feeds SET date = date(date, '-1 day')"))
 
 
 def make_gateway() -> "FakeGateway":

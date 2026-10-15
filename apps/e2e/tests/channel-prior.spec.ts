@@ -40,7 +40,7 @@ test("edit a channel preference and see it in the feed", async ({
 
   // A refreshed feed now leads with the loved channel's uploads.
   await open(page, "/");
-  await expect(feedList(page)).toBeVisible();
+  await expect(feedList(page).first()).toBeVisible();
   await page.getByRole("button", { name: "Refresh feed" }).click();
   await expect(feedList(page).getByRole("listitem").first()).toContainText(
     BIRDWATCHING.title,

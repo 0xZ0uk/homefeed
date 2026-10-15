@@ -5,13 +5,18 @@ import {
   formatWeight,
   weightEffect,
 } from "#/lib/tag-subscriptions";
+import { cn } from "#/lib/utils";
 
-/** The tag weight slider, from Suppress (-1) to Boost (+1), on the tag page. */
+/**
+ * The tag weight slider, from Suppress (-1) to Boost (+1), on the tag page and
+ * in the Rebalance popover.
+ */
 export function WeightSlider({
   id,
   label,
   value,
   disabled,
+  stacked = false,
   onChange,
   onCommit,
 }: {
@@ -19,6 +24,8 @@ export function WeightSlider({
   label: string;
   value: number;
   disabled?: boolean;
+  /** Puts the label on a line of its own, for a narrow place with several. */
+  stacked?: boolean;
   onChange: (weight: number) => void;
   /** Called with the slider's value when the user lets go of it (pointer up
    * or key up). */
@@ -29,7 +36,10 @@ export function WeightSlider({
 
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-      <span id={id} className="text-sm font-medium">
+      <span
+        id={id}
+        className={cn("text-sm font-medium", stacked && "basis-full")}
+      >
         {label}
       </span>
       <span aria-hidden="true" className="text-xs text-muted-foreground">
