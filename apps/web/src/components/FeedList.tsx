@@ -197,7 +197,7 @@ function ShowMore({ more }: { more: ReturnType<typeof useShowMore> }) {
       <p
         role="status"
         className={cn(
-          "text-sm empty:hidden",
+          "text-sm empty:sr-only",
           more.failed ? "text-destructive" : "text-muted-foreground",
         )}
       >
