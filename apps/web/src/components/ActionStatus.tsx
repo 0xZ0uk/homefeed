@@ -76,7 +76,9 @@ export function useActionStatus() {
  * A polite status line for what a card's action did, with an "Undo" button
  * when it can be undone, shown as a small floating panel: the caller places
  * it (e.g. absolutely, under a sticky bar) so that it needs no room and is in
- * view wherever the page is scrolled to. It is on the page, empty, from the
+ * view wherever the page is scrolled to. Pointer clicks pass through the panel
+ * to the cards under it (only its button takes them), so it never covers the
+ * buttons of the card that was just used. It is on the page, empty, from the
  * start so that a screen reader announces what appears in it; until then it is
  * visually hidden rather than removed, which would silence it. It can take
  * focus (hence the ring).
@@ -108,7 +110,7 @@ export function ActionStatusLine({
       onFocus={() => onHold("focus", true)}
       onBlur={leaving}
       className={cn(
-        "flex w-fit flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-popover px-3 py-1.5 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 empty:sr-only",
+        "pointer-events-none flex w-fit flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-popover px-3 py-1.5 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 empty:sr-only",
         className,
       )}
     >
@@ -123,6 +125,7 @@ export function ActionStatusLine({
               variant="outline"
               size="sm"
               onClick={status.undo}
+              className="pointer-events-auto"
             >
               Undo
             </Button>

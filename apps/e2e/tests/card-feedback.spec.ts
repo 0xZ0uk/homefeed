@@ -122,3 +122,39 @@ test("a press that can't be saved is taken back, and says so", async ({
   await expect(more).toHaveAttribute("aria-pressed", "false");
   expect(await saved(request)).toBeNull();
 });
+
+test("the status doesn't get in the way of the buttons of the card it is about", async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 420 });
+  await open(page, "/");
+  const card = feedItem(page, video.title);
+  const more = cardButton(card, "More like this");
+  const less = cardButton(card, "Less like this");
+  // Put the card's buttons just under the sticky bar, where the status hangs.
+  await more.evaluate((button) => {
+    window.scrollTo(
+      0,
+      button.getBoundingClientRect().top + window.scrollY - 140,
+    );
+  });
+
+  await more.click();
+
+  const status = actionStatus(page, "Marked");
+  await expect(status).toBeVisible();
+  const [over, button] = await Promise.all([
+    status.boundingBox(),
+    less.boundingBox(),
+  ]);
+  expect(over && button, "both are on screen").toBeTruthy();
+  const overlap =
+    Math.min(over!.y + over!.height, button!.y + button!.height) -
+    Math.max(over!.y, button!.y);
+  expect(overlap, "the status covers the next button").toBeGreaterThan(0);
+  // Pressing there still reaches the button under the status.
+  await less.click({ position: { x: 4, y: 4 } });
+  await expect(less).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => saved(request)).toBe(-1);
+});

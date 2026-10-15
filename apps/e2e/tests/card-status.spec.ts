@@ -32,8 +32,8 @@ test("a status stays while the pointer is on it, or focus is in it", async ({
   const status = actionStatus(page, MARKED);
   await expect(status).toBeVisible();
 
-  // The pointer on it holds it...
-  await status.hover();
+  // The pointer on its button holds it...
+  await status.getByRole("button", { name: "Undo" }).hover();
   await page.clock.fastForward(30_000);
   await expect(status).toBeVisible();
   // ...and it goes a while after the pointer has left.

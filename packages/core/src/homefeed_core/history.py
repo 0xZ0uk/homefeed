@@ -23,7 +23,7 @@ the channel title. Filtering happens in Python (`str.casefold`) rather than SQLi
 from collections.abc import Collection
 from dataclasses import dataclass
 
-from sqlalchemy import bindparam, text
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 # Resuming within this many seconds of the start isn't worth it: start over.
@@ -92,14 +92,12 @@ _QUERY = """
 """
 
 
-def _entries(session: Session, video_ids: Collection[str] | None = None) -> list[HistoryEntry]:
-    """The history entries of `video_ids` (all of them when None), newest first."""
-    statement = text(_QUERY.format(where="" if video_ids is None else "WHERE video_id IN :ids"))
-    params: dict[str, object] = {"min_seconds": RESUME_MIN_SECONDS}
-    if video_ids is not None:
-        statement = statement.bindparams(bindparam("ids", expanding=True))
-        params["ids"] = list(video_ids)
-    rows = session.execute(statement, params)
+def _entries(session: Session, video_id: str | None = None) -> list[HistoryEntry]:
+    where = "" if video_id is None else "WHERE video_id = :video_id"
+    rows = session.execute(
+        text(_QUERY.format(where=where)),
+        {"video_id": video_id, "min_seconds": RESUME_MIN_SECONDS},
+    )
     entries = []
     for (
         vid,
@@ -160,7 +158,7 @@ def search_history(
 
 def get_history_entry(session: Session, video_id: str) -> HistoryEntry | None:
     """`video_id`'s history entry (with its resume position), or None if never played."""
-    entries = _entries(session, [video_id])
+    entries = _entries(session, video_id)
     return entries[0] if entries else None
 
 
@@ -179,8 +177,12 @@ def progress_fraction(entry: HistoryEntry) -> float | None:
 
 def watched_fractions(session: Session, video_ids: Collection[str]) -> dict[str, float]:
     """`progress_fraction` of each of `video_ids` the user has played and that has one;
-    the others are left out."""
-    if not video_ids:
-        return {}
-    fractions = {entry.video_id: progress_fraction(entry) for entry in _entries(session, video_ids)}
-    return {video_id: fraction for video_id, fraction in fractions.items() if fraction is not None}
+    the others are left out. It takes a query per video, so give it videos known to have
+    been played (a feed item that is `watched`), not a whole feed."""
+    fractions: dict[str, float] = {}
+    for video_id in video_ids:
+        entry = get_history_entry(session, video_id)
+        fraction = None if entry is None else progress_fraction(entry)
+        if fraction is not None:
+            fractions[video_id] = fraction
+    return fractions

@@ -488,6 +488,28 @@ def get_feed_item(session: Session, item_id: int) -> FeedItem | None:
     return None if row is None else _items(session, [row])[0]
 
 
+def undismiss_feed_item(session: Session, item_id: int) -> FeedItem | None:
+    """Take a dismissal back, or return None if there is no such item.
+
+    Clears `dismissed_at` and `dismiss_reason`, so the item is as it was before it was
+    dismissed, and returns it. An item that isn't dismissed is returned unchanged. The
+    video is no longer left out of later feeds because of this item (it still is if
+    another item of the same video, in an earlier feed, was dismissed)."""
+    updated = session.execute(
+        text(
+            """
+            UPDATE feed_items SET dismissed_at = NULL, dismiss_reason = NULL
+            WHERE id = :id
+            RETURNING id
+            """
+        ),
+        {"id": item_id},
+    ).first()
+    if updated is None:
+        return None
+    return get_feed_item(session, item_id)
+
+
 def normalize_dismiss_reason(reason: str | None) -> str | None:
     """`reason` with surrounding whitespace removed; None when blank.
 
@@ -519,28 +541,6 @@ def dismiss_feed_item(
             """
         ),
         {"id": item_id, "at": format_timestamp(now or datetime.now(UTC)), "reason": reason},
-    ).first()
-    if updated is None:
-        return None
-    return get_feed_item(session, item_id)
-
-
-def undismiss_feed_item(session: Session, item_id: int) -> FeedItem | None:
-    """Take a dismissal back, or return None if there is no such item.
-
-    Clears `dismissed_at` and `dismiss_reason`, so the item is as it was before it was
-    dismissed, and returns it. An item that isn't dismissed is returned unchanged. The
-    video is no longer left out of later feeds because of this item (it still is if
-    another item of the same video, in an earlier feed, was dismissed)."""
-    updated = session.execute(
-        text(
-            """
-            UPDATE feed_items SET dismissed_at = NULL, dismiss_reason = NULL
-            WHERE id = :id
-            RETURNING id
-            """
-        ),
-        {"id": item_id},
     ).first()
     if updated is None:
         return None
@@ -780,11 +780,11 @@ def _get_feed_by_id(session: Session, feed_id: int) -> Feed | None:
 
 def _items(session: Session, rows: Sequence[Sequence[Any]]) -> list[FeedItem]:
     """Feed items from `_ITEM_SELECT` rows, with the details that take a query of their own
-    (tags, LLM scores and progress) loaded for all of them at once."""
+    (tags and LLM scores for all items at once, progress for those that are `watched`)."""
     video_ids = [row[2] for row in rows]
     tags = get_video_tags(session, video_ids)
     llm = get_scores(session, video_ids)
-    progress = watched_fractions(session, video_ids)
+    progress = watched_fractions(session, [row[2] for row in rows if row[23]])
     return [
         FeedItem(
             *row[:16],

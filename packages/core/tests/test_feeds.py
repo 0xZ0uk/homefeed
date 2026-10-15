@@ -829,6 +829,24 @@ def test_explanations_name_the_nearest_video_the_user_wanted_more_of(
     ]
 
 
+def test_a_video_marked_more_like_this_comes_back_explained_as_asked_for(
+    sessions: sessionmaker[Session],
+) -> None:
+    marked = vid(PLAIN, 40)
+    with sessions.begin() as session:
+        session.execute(text("DELETE FROM candidates"))
+        add_videos(session, PLAIN, range(40, 41))
+        set_feedback(session, marked, MORE)
+        store_embedding(session, marked, unit(0))
+
+    feed = build(sessions)
+
+    [item] = feed.items
+    assert item.video_id == marked
+    assert item.breakdown.similarity == pytest.approx(SIMILARITY_WEIGHT)
+    assert item.explanation == "New from your subscriptions · you asked for more like this"
+
+
 def test_feedback_is_not_a_rating(sessions: sessionmaker[Session]) -> None:
     with sessions.begin() as session:
         shaped_by_marks(session, vid(PLAIN, 40), vid(PLAIN, 41))
