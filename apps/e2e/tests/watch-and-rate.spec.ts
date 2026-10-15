@@ -17,7 +17,12 @@ test("watch a video and rate it", async ({ page, request }) => {
     .click();
 
   await expect(page).toHaveURL(`/watch/${video.id}`);
-  await expect(page.getByRole("heading", { name: video.title })).toBeVisible();
+  // The video's title is the page's heading.
+  await expect(
+    page.getByRole("heading", { name: video.title, level: 1 }),
+  ).toBeVisible();
+  // The channel shows its picture, not just an initial.
+  await expect(page.locator('img[src^="data:image/svg+xml"]')).toBeVisible();
   // Its LLM tags, most confident first.
   await expect(
     page.getByRole("list", { name: "Tags" }).getByRole("listitem"),
@@ -33,6 +38,14 @@ test("watch a video and rate it", async ({ page, request }) => {
     return status === 404 ? null : body.score;
   };
   await expect(scale.getByRole("button", { pressed: true })).toHaveCount(0);
+  // It is labelled on the page, says what its ends mean, and numbers its faces.
+  await expect(
+    page.getByText("Rate this video", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("1 = awful · 10 = amazing")).toBeVisible();
+  for (const score of [1, 5, 10]) {
+    await expect(scale.getByText(String(score), { exact: true })).toBeVisible();
+  }
 
   // Arrow keys only move focus; Enter saves at once.
   await face("Great, 8 out of 10").focus();
@@ -80,4 +93,19 @@ test("watch a video and rate it", async ({ page, request }) => {
     "aria-pressed",
     "true",
   );
+
+  // Pressing on one face and dragging to another picks the one let go on.
+  const from = await face("Bad, 3 out of 10").boundingBox();
+  const to = await face("Excellent, 9 out of 10").boundingBox();
+  if (!from || !to) throw new Error("The faces aren't laid out");
+  const row = from.y + 22; // the face's own row, above its number
+  await page.mouse.move(from.x + from.width / 2, row);
+  await page.mouse.down();
+  await page.mouse.move(to.x + to.width / 2, row, { steps: 10 });
+  await page.mouse.up();
+  await expect(face("Excellent, 9 out of 10")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect.poll(storedScore).toBe(9);
 });

@@ -10,11 +10,14 @@ Serves the real FastAPI app (`homefeed_api.main.app`) on 127.0.0.1:$E2E_API_PORT
   builds today's feed. Tests call it first. `?fresh=true` leaves it a fresh install
   instead: no subscriptions, no feed, first-run setup not done;
 - a feed refresh that "polls" by storing the subscribed channels' uploads as candidates
-  (the real poller would fetch RSS), so subscribing then building a feed works.
+  (the real poller would fetch RSS), so subscribing then building a feed works;
+- `POST /__e2e__/similar`, which embeds videos at given similarities to a seed video and
+  records what YouTube suggests next to it, for "Find more like this" (see `seed_similar`).
 
 Run it with `uv run --package homefeed-api python fake_api.py`.
 """
 
+import math
 import os
 import random
 import shutil
@@ -23,7 +26,8 @@ import sys
 import tempfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+from urllib.parse import quote
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -83,6 +87,12 @@ BIRDS_VIDEOS = [
     ("bird0000001", "Spotting warblers in spring", 30),
     ("bird0000002", "Owls at night", 31),
 ]
+# Woodworking has a picture (an inline image, so nothing is fetched); Birdwatching has none
+# and shows its initial.
+WOOD_PICTURE = "data:image/svg+xml," + quote(
+    "<svg xmlns='http://www.w3.org/2000/svg' width='72' height='72'>"
+    "<rect width='72' height='72' fill='#8a5a2b'/></svg>"
+)
 # Tags as the LLM tagger would have stored them: (label, confidence) by video id.
 VIDEO_TAGS = {
     "wood0000002": [("workbench", 0.9), ("woodworking", 0.8), ("hand tools", 0.5)],
@@ -107,6 +117,11 @@ def build_app() -> "FastAPI":
         reset_data(fresh=fresh)
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
+    @app.post("/__e2e__/similar", include_in_schema=False)
+    def e2e_similar(body: dict[str, Any]) -> Response:
+        seed_similar(body["seed"], body["similarities"], body.get("related", []))
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
     return app
 
 
@@ -118,11 +133,11 @@ def make_gateway() -> "FakeGateway":
 
     now = datetime.now(UTC)
     gateway = FakeGateway()
-    for channel_id, title, handle, uploads in [
-        (WOOD_ID, "Woodworking", "@wood", WOOD_VIDEOS),
-        (BIRDS_ID, "Birdwatching", "@birds", BIRDS_VIDEOS),
+    for channel_id, title, handle, picture, uploads in [
+        (WOOD_ID, "Woodworking", "@wood", WOOD_PICTURE, WOOD_VIDEOS),
+        (BIRDS_ID, "Birdwatching", "@birds", None, BIRDS_VIDEOS),
     ]:
-        channel = make_channel(channel_id, title=title, handle=handle)
+        channel = make_channel(channel_id, title=title, handle=handle, thumbnail_url=picture)
         gateway.add_channel(
             channel,
             [
@@ -163,6 +178,27 @@ def poll_subscriptions() -> None:
                 source=SUBSCRIPTION,
                 source_detail=channel_id,
             )
+
+
+def seed_similar(seed: str, similarities: dict[str, float], related: list[str]) -> None:
+    """Embed `seed`, and every video in `similarities` so its cosine similarity to the seed
+    is the given one (a video not listed has no embedding), and record `related` as what
+    YouTube suggests next to `seed`."""
+    from homefeed_core.candidates import RELATED, record
+    from homefeed_core.db import get_session_factory
+    from homefeed_core.embeddings import EMBEDDING_DIMENSIONS, store_embedding
+
+    def vector(similarity: float) -> list[float]:
+        values = [0.0] * EMBEDDING_DIMENSIONS
+        values[0] = similarity
+        values[1] = math.sqrt(1 - similarity**2)
+        return values
+
+    with get_session_factory().begin() as session:
+        store_embedding(session, seed, vector(1.0))
+        for video_id, similarity in similarities.items():
+            store_embedding(session, video_id, vector(similarity))
+        record(session, related, source=RELATED, source_detail=seed)
 
 
 def reset_data(*, fresh: bool = False) -> None:
