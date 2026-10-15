@@ -14,38 +14,54 @@ const INACTIVE = "opacity-0 motion-safe:scale-25 motion-safe:blur-xs";
 
 type QueueMessage = { ok: boolean; text: string };
 
+/** What a toggle did: its message, and whether it was adding to the queue. */
+export type QueueResult = QueueMessage & { added: boolean };
+
 /**
  * Whether a video is in the watch queue, and a toggle to add or remove it.
- * `message` is the last toggle's outcome, for a status region to announce.
+ * `message` is the last toggle's outcome, for a status region to announce;
+ * `onResult` is told of each outcome as well, for a status elsewhere.
  */
-export function useQueueToggle(videoId: string) {
+export function useQueueToggle(
+  videoId: string,
+  onResult?: (result: QueueResult) => void,
+) {
   const queryClient = useQueryClient();
   const { data: queue } = useQuery(queueQuery);
   const queued = queue?.find((item) => item.video_id === videoId);
   const [message, setMessage] = useState<QueueMessage | null>(null);
   const invalidate = () =>
     queryClient.invalidateQueries({ queryKey: queueQuery.queryKey });
+  const report = (next: QueueMessage, added: boolean) => {
+    setMessage(next);
+    onResult?.({ ...next, added });
+  };
 
   const add = useMutation({
     mutationFn: () => enqueueVideo({ data: { videoId } }),
     onSuccess: (result) =>
-      setMessage(
+      report(
         result.ok
           ? { ok: true, text: "Added to your queue." }
           : { ok: false, text: result.message },
+        true,
       ),
     onError: () =>
-      setMessage({ ok: false, text: "Couldn't queue that. Try again later." }),
+      report(
+        { ok: false, text: "Couldn't queue that. Try again later." },
+        true,
+      ),
     onSettled: invalidate,
   });
   const remove = useMutation({
     mutationFn: (id: number) => dequeue({ data: { id } }),
-    onSuccess: () => setMessage({ ok: true, text: "Removed from your queue." }),
+    onSuccess: () =>
+      report({ ok: true, text: "Removed from your queue." }, false),
     onError: () =>
-      setMessage({
-        ok: false,
-        text: "Couldn't remove that from the queue. Try again.",
-      }),
+      report(
+        { ok: false, text: "Couldn't remove that from the queue. Try again." },
+        false,
+      ),
     onSettled: invalidate,
   });
 

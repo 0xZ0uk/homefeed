@@ -1,15 +1,20 @@
 import {
+  clearVideoFeedback,
   dismissFeedItem,
   extendFeed,
   getFeed,
   getTodayFeed,
   refreshFeed,
+  setVideoFeedback,
+  undismissFeedItem,
   type FeedOut,
 } from "@homefeed/api-client";
 import { queryOptions } from "@tanstack/react-query";
 import { createServerFn } from "@tanstack/react-start";
 
+import { isSignal, type Signal } from "#/lib/feedback";
 import { isFeedDate } from "#/lib/format";
+import { isVideoId } from "#/lib/ids";
 import { apiClient } from "#/server/api";
 
 /** Server functions for the home feed. */
@@ -75,6 +80,57 @@ export const dismissItem = createServerFn({ method: "POST" })
       throwOnError: true,
     });
     return item;
+  });
+
+/** Take back the dismissal of a feed item. */
+export const undismissItem = createServerFn({ method: "POST" })
+  .inputValidator((data: { id: number }) => {
+    if (!Number.isInteger(data.id) || data.id < 1) {
+      throw new Error("id must be a positive integer");
+    }
+    return { id: data.id };
+  })
+  .handler(async ({ data }): Promise<FeedItem> => {
+    const { data: item } = await undismissFeedItem({
+      client: apiClient(),
+      path: { item_id: data.id },
+      throwOnError: true,
+    });
+    return item;
+  });
+
+/**
+ * Mark a video "more like this" (1) or "less like this" (-1), or take its
+ * feedback off with null.
+ */
+export const saveFeedback = createServerFn({ method: "POST" })
+  .inputValidator((data: { videoId: string; signal: Signal | null }) => {
+    if (typeof data.videoId !== "string" || !isVideoId(data.videoId)) {
+      throw new Error("Not a video id");
+    }
+    if (data.signal !== null && !isSignal(data.signal)) {
+      throw new Error("signal must be 1, -1 or null");
+    }
+    return { videoId: data.videoId, signal: data.signal };
+  })
+  .handler(async ({ data }): Promise<void> => {
+    if (data.signal === null) {
+      const { response } = await clearVideoFeedback({
+        client: apiClient(),
+        path: { video_id: data.videoId },
+      });
+      // Already gone is fine.
+      if (!response?.ok && response?.status !== 404) {
+        throw new Error(`Couldn't clear the feedback (${response?.status})`);
+      }
+      return;
+    }
+    await setVideoFeedback({
+      client: apiClient(),
+      path: { video_id: data.videoId },
+      body: { signal: data.signal },
+      throwOnError: true,
+    });
   });
 
 /** Append the next page of ranked picks to a stored feed. */

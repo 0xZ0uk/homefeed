@@ -1,5 +1,8 @@
 /** Helpers for dismissing feed items. Pure, so they're easy to test. */
 
+/** What the card menu calls the group of dismiss reasons. */
+export const DISMISS_GROUP_LABEL = "Not for me";
+
 /** Reasons offered when dismissing a feed item; the API also accepts none. */
 export const DISMISS_REASONS = [
   "Not interested",
@@ -8,6 +11,22 @@ export const DISMISS_REASONS = [
   "Clickbait",
   "Too long",
 ] as const;
+
+/** What an item has when it isn't dismissed: what undoing a dismissal restores. */
+export const NOT_DISMISSED = {
+  dismissed_at: null,
+  dismiss_reason: null,
+} as const;
+
+/** What the status line says once an item was dismissed. */
+export function dismissedMessage(title: string): string {
+  return `Dismissed “${title}”.`;
+}
+
+/** What the status line says once a dismissal was undone. */
+export function restoredMessage(title: string): string {
+  return `Restored “${title}”.`;
+}
 
 type Dismissable = {
   id: number;
