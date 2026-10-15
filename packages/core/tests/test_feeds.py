@@ -1,7 +1,7 @@
 import json
 import math
 import random
-from collections.abc import Iterator
+from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -12,8 +12,15 @@ import pytest
 from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
-from homefeed_core import feeds
-from homefeed_core.candidates import CHANNEL_GRAPH, RELATED, SUBSCRIPTION, TAG, record
+from homefeed_core import channel_hides, feeds
+from homefeed_core.candidates import (
+    CHANNEL_GRAPH,
+    RELATED,
+    SAVED_SEARCH,
+    SUBSCRIPTION,
+    TAG,
+    record,
+)
 from homefeed_core.composer import ChannelRatings, VideoRef
 from homefeed_core.config import Settings
 from homefeed_core.curation import add_keyword_mute, subscribe_tag
@@ -1181,6 +1188,366 @@ def test_discovery_items_carry_feedback_tags_and_llm_scores(
     assert others and all(
         (item.feedback, item.tags, item.llm) == (None, (), None) for item in others
     )
+
+
+# The share of a feed one topic may take
+
+
+def add_followed_channels(session: Session, count: int, topic: str) -> None:
+    """`count` subscribed channels with a video each, tagged with `topic`, which is
+    followed (the boost puts these videos ahead of the rest)."""
+    for n in range(count):
+        channel_id = "UC" + "ABCDEFGHIJ"[n] * 22
+        session.execute(
+            text("INSERT INTO channels (id, title) VALUES (:id, 'Fan')"), {"id": channel_id}
+        )
+        session.execute(
+            text("INSERT INTO channel_prefs (channel_id) VALUES (:id)"), {"id": channel_id}
+        )
+        add_videos(session, channel_id, range(60, 61))
+        set_llm_tags(session, vid(channel_id, 60), [ProposedTag(topic, 1.0)], prompt_version=1)
+    tag = resolve_tag(session, topic)
+    assert tag is not None
+    subscribe_tag(session, tag, weight=0.5)
+
+
+def test_build_feed_caps_a_topic_by_the_stored_share(sessions: sessionmaker[Session]) -> None:
+    with sessions.begin() as session:
+        add_followed_channels(session, 6, "Godot")
+        update_user_settings(
+            session, {"feed_size": 8, "feed_max_topic_share": 1.0}, settings=SETTINGS
+        )
+
+    def godot_picks() -> list[feeds.FeedItem]:
+        return [item for item in build(sessions).items if "Godot" in item.breakdown.tags]
+
+    # No limit: after the pins and the loved channel's two, the boost puts them next.
+    assert len(godot_picks()) == 4
+    with sessions.begin() as session:
+        update_user_settings(session, {"feed_max_topic_share": 0.25}, settings=SETTINGS)
+
+    capped = build(sessions)
+
+    # ceil(0.25 * 8) = 2 of the 8; the unboosted channels take the other places.
+    assert len(capped.items) == 8
+    assert len([item for item in capped.items if "Godot" in item.breakdown.tags]) == 2
+
+
+def test_build_feed_follows_the_environments_share(sessions: sessionmaker[Session]) -> None:
+    with sessions.begin() as session:
+        add_followed_channels(session, 6, "Godot")
+
+    settings = Settings(feed_size=8, feed_exploration_slots=0, feed_max_topic_share=0.25)
+    feed = build(sessions, settings=settings)
+
+    assert len([item for item in feed.items if "Godot" in item.breakdown.tags]) == 2
+
+
+def test_discover_caps_a_topic_too(sessions: sessionmaker[Session]) -> None:
+    with sessions.begin() as session:
+        godot = [add_outside(session, letter, tags=["Godot"]) for letter in "ABCDEF"]
+        plain = [add_outside(session, letter) for letter in "GHIJ"]
+        tag = resolve_tag(session, "Godot")
+        assert tag is not None
+        subscribe_tag(session, tag, weight=0.5)
+        update_user_settings(session, {"feed_max_topic_share": 0.5}, settings=SETTINGS)
+
+    items = discover(sessions, size=6)
+
+    # Half of six: three Godot videos, although all six outscore the rest.
+    assert len(items) == 6
+    assert len([item for item in items if item.video_id in godot]) == 3
+    assert len([item for item in items if item.video_id in plain]) == 3
+
+
+# Wildcards
+
+
+def add_outside(
+    session: Session,
+    letter: str,
+    *,
+    source: str = RELATED,
+    tags: Sequence[str] = (),
+    embedding: Sequence[float] | None = None,
+    published: str = "2026-10-10T00:00:00.000Z",
+    days_ago: int = 0,
+) -> str:
+    """A video on a channel of its own that isn't subscribed (`UC` and 22 `letter`s), found
+    by `source` `days_ago` days (and an hour) before `NOW`, with the given tags and
+    embedding. Returns the video's id."""
+    channel_id = "UC" + letter * 22
+    video_id = vid(channel_id, 0)
+    session.execute(
+        text("INSERT INTO channels (id, title) VALUES (:id, :title)"),
+        {"id": channel_id, "title": f"Outside {letter}"},
+    )
+    session.execute(
+        text(
+            "INSERT INTO videos (id, channel_id, title, published_at) "
+            "VALUES (:id, :channel, 'Outside video', :published)"
+        ),
+        {"id": video_id, "channel": channel_id, "published": published},
+    )
+    record(session, [video_id], source=source, now=NOW - timedelta(days=days_ago, hours=1))
+    if tags:
+        proposals = [ProposedTag(tag, 0.9) for tag in tags]
+        set_llm_tags(session, video_id, proposals, prompt_version=1)
+    if embedding is not None:
+        store_embedding(session, video_id, list(embedding))
+    return video_id
+
+
+def wildcards(
+    sessions: sessionmaker[Session],
+    size: int = 3,
+    now: datetime = NOW,
+    exclude: Collection[str] = (),
+) -> list[feeds.DiscoveryItem]:
+    with sessions() as session:
+        return feeds.wildcards(session, size=size, exclude=exclude, settings=SETTINGS, now=now)
+
+
+def test_wildcards_are_one_video_per_channel_from_outside_the_subscriptions(
+    sessions: sessionmaker[Session],
+) -> None:
+    with sessions.begin() as session:
+        found = [
+            add_outside(session, "A", source=RELATED),
+            add_outside(session, "B", source=CHANNEL_GRAPH),
+            add_outside(session, "C", source=SAVED_SEARCH),
+            add_outside(session, "D", source=RELATED),
+        ]
+        # A second video of a channel in the pool isn't a second wildcard.
+        session.execute(
+            text("INSERT INTO videos (id, channel_id, title) VALUES ('A0000000001', :c, 'More')"),
+            {"c": "UC" + "A" * 22},
+        )
+        record(session, ["A0000000001"], source=RELATED, now=NOW - timedelta(hours=1))
+        subscribed = add_outside(session, "S", source=RELATED)
+        session.execute(
+            text("INSERT INTO channel_prefs (channel_id) VALUES (:id)"), {"id": "UC" + "S" * 22}
+        )
+
+    everything = wildcards(sessions, size=10)
+    three = wildcards(sessions)
+
+    assert sorted(item.video_id for item in everything) == sorted([*found[:1], *found[1:]])
+    assert subscribed not in {item.video_id for item in everything}
+    assert len({item.channel_id for item in everything}) == len(everything)
+    assert len(three) == 3
+    for item in three:
+        assert item.explanation == "Wildcard: outside the topics you follow"
+        assert item.channel_subscribed is False
+        assert item.source in {RELATED, CHANNEL_GRAPH, SAVED_SEARCH}
+    assert wildcards(sessions, size=1) != []
+
+
+def spoil_by_rating(session: Session, video_id: str) -> None:
+    set_rating(session, video_id, 7)
+
+
+def spoil_by_an_earlier_dismissal(session: Session, video_id: str) -> None:
+    earlier = feeds.build_feed(
+        session, feed_date=date(2026, 10, 1), settings=SETTINGS, rng=random.Random(0), now=NOW
+    )
+    [item] = [item for item in earlier.items if item.video_id == video_id]
+    feeds.dismiss_feed_item(session, item.id)
+
+
+def spoil_by_todays_feed(session: Session, video_id: str) -> None:
+    feeds.build_feed(session, feed_date=TODAY, settings=SETTINGS, rng=random.Random(0), now=NOW)
+
+
+def spoil_by_subscribing(session: Session, video_id: str) -> None:
+    session.execute(
+        text("INSERT INTO channel_prefs (channel_id) VALUES ('UC' || :c)"), {"c": video_id[0] * 22}
+    )
+
+
+def hide_the_channel(kind: channel_hides.HideKind) -> Callable[[Session, str], None]:
+    def spoil(session: Session, video_id: str) -> None:
+        assert channel_hides.hide(session, "UC" + video_id[0] * 22, kind) is not None
+
+    return spoil
+
+
+def spoil_by_following_its_tag(session: Session, video_id: str) -> None:
+    set_llm_tags(session, video_id, [ProposedTag("Rust", 0.9)], prompt_version=1)
+    tag = resolve_tag(session, "Rust")
+    assert tag is not None
+    subscribe_tag(session, tag, weight=0.5)
+
+
+def spoil_by_muting_its_tag(session: Session, video_id: str) -> None:
+    set_llm_tags(session, video_id, [ProposedTag("Rust", 0.9)], prompt_version=1)
+    tag = resolve_tag(session, "Rust")
+    assert tag is not None
+    subscribe_tag(session, tag, weight=-0.5)
+
+
+def spoil_by_being_a_tag_search_result(session: Session, video_id: str) -> None:
+    session.execute(
+        text("UPDATE candidates SET source = 'tag' WHERE video_id = :id"), {"id": video_id}
+    )
+
+
+def spoil_by_being_a_short(session: Session, video_id: str) -> None:
+    session.execute(text("UPDATE videos SET is_short = 1 WHERE id = :id"), {"id": video_id})
+
+
+def spoil_by_being_live(session: Session, video_id: str) -> None:
+    session.execute(
+        text("UPDATE videos SET live_status = 'is_live' WHERE id = :id"), {"id": video_id}
+    )
+
+
+def spoil_by_being_too_long(session: Session, video_id: str) -> None:
+    session.execute(
+        text("UPDATE videos SET duration_seconds = 1200 WHERE id = :id"), {"id": video_id}
+    )
+    update_user_settings(session, {"feed_max_duration_seconds": 600}, settings=SETTINGS)
+
+
+def spoil_by_a_keyword_mute(session: Session, video_id: str) -> None:
+    add_keyword_mute(session, "outside")
+
+
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        spoil_by_rating,
+        spoil_by_an_earlier_dismissal,
+        spoil_by_todays_feed,
+        spoil_by_subscribing,
+        hide_the_channel("dismissed"),
+        hide_the_channel("blocked"),
+        spoil_by_following_its_tag,
+        spoil_by_muting_its_tag,
+        spoil_by_being_a_tag_search_result,
+        spoil_by_being_a_short,
+        spoil_by_being_live,
+        spoil_by_being_too_long,
+        spoil_by_a_keyword_mute,
+    ],
+)
+def test_a_wildcard_must_pass_every_rule(
+    sessions: sessionmaker[Session], spoil: Callable[[Session, str], None]
+) -> None:
+    with sessions.begin() as session:
+        video_id = add_outside(session, "K")
+    assert [item.video_id for item in wildcards(sessions)] == [video_id]  # as it stands
+
+    with sessions.begin() as session:
+        spoil(session, video_id)
+
+    assert wildcards(sessions) == []
+
+
+def test_wildcards_look_further_back_than_the_feed(sessions: sessionmaker[Session]) -> None:
+    with sessions.begin() as session:
+        fresh = add_outside(session, "A")
+        older = add_outside(session, "B", days_ago=20)
+        ancient = add_outside(session, "C", days_ago=feeds.WILDCARD_DAYS + 10)
+    in_feed = {item.video_id for item in build(sessions).items}
+
+    picked = {item.video_id for item in wildcards(sessions, size=5)}
+
+    # The feed's window is a week: it has the fresh one only, and "Show more" can't find
+    # the older ones. The wildcards are what lies beyond, up to a point.
+    assert in_feed >= {fresh} and in_feed.isdisjoint({older, ancient})
+    assert picked == {older}
+
+
+def test_wildcards_leave_out_what_the_page_shows_already(
+    sessions: sessionmaker[Session],
+) -> None:
+    with sessions.begin() as session:
+        shown = [add_outside(session, letter) for letter in "AB"]
+        left = [add_outside(session, letter) for letter in "CDE"]
+
+    picked = [item.video_id for item in wildcards(sessions, size=5, exclude=shown)]
+
+    assert sorted(picked) == sorted(left)
+
+
+def test_tags_that_are_not_followed_do_not_matter(sessions: sessionmaker[Session]) -> None:
+    with sessions.begin() as session:
+        followed = add_outside(session, "A", tags=["Rust"])
+        other = add_outside(session, "B", tags=["Birds", "Owls"])
+        tag = resolve_tag(session, "Rust")
+        assert tag is not None
+        subscribe_tag(session, tag, weight=0.5)
+
+    assert [item.video_id for item in wildcards(sessions)] == [other]
+    assert followed not in {item.video_id for item in wildcards(sessions)}
+
+
+def test_wildcards_prefer_videos_with_tags_and_embeddings(
+    sessions: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(feeds, "WILDCARD_POOL", 3)
+    with sessions.begin() as session:
+        known = [
+            add_outside(session, letter, tags=["Birds"], embedding=unit(n))
+            for n, letter in enumerate("ABC")
+        ]
+        add_outside(session, "D", tags=["Birds"])
+        add_outside(session, "E", tags=["Birds"])
+        add_outside(session, "F", embedding=unit(5))
+        add_outside(session, "G")
+        add_outside(session, "H", published="2026-10-11T00:00:00.000Z")
+
+    picked = [item.video_id for item in wildcards(sessions, size=3)]
+
+    assert sorted(picked) == sorted(known)
+
+
+def test_wildcards_draw_from_the_videos_most_like_what_i_rated_well(
+    sessions: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(feeds, "WILDCARD_POOL", 2)
+    liked = vid(PLAIN, 40)
+    with sessions.begin() as session:
+        session.execute(text("DELETE FROM candidates"))
+        add_videos(session, PLAIN, range(40, 41), seen=NOW - timedelta(days=60))  # old
+        set_rating(session, liked, 9)
+        store_embedding(session, liked, unit(0))
+        near = add_outside(session, "A", tags=["Birds"], embedding=unit(0))
+        between = add_outside(
+            session, "B", tags=["Birds"], embedding=[0.7 if i < 2 else 0.0 for i in range(384)]
+        )
+        for n, letter in enumerate("CDE"):
+            add_outside(session, letter, tags=["Birds"], embedding=unit(n + 1))
+
+    picks = wildcards(sessions, size=2)
+
+    assert [item.video_id for item in picks] == [near, between]
+    assert picks[0].breakdown.similarity > picks[1].breakdown.similarity > 0
+
+
+def test_wildcards_stay_the_same_all_day_and_change_with_the_day(
+    sessions: sessionmaker[Session],
+) -> None:
+    with sessions.begin() as session:
+        update_user_settings(session, {"timezone": "UTC"}, settings=SETTINGS)
+        for n, letter in enumerate("ABCDEFGHIJKL"):
+            add_outside(session, letter, published=f"2026-10-{n + 1:02d}T00:00:00.000Z")
+
+    def ids(now: datetime) -> list[str]:
+        return [item.video_id for item in wildcards(sessions, now=now)]
+
+    morning, evening = ids(NOW), ids(NOW + timedelta(hours=10))
+    days = {tuple(ids(NOW + timedelta(days=d))) for d in range(6)}
+
+    assert morning == evening and len(morning) == 3
+    assert len(days) > 1
+
+
+def test_wildcards_with_nothing_to_pick(tmp_path: Path) -> None:
+    factory = open_database(tmp_path / "homefeed.sqlite")
+    with factory() as session:
+        assert feeds.wildcards(session, settings=SETTINGS, now=NOW) == []
 
 
 # User settings (stored values over SETTINGS)

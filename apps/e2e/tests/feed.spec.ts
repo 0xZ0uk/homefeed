@@ -73,9 +73,11 @@ test("show more appends the next picks to today's feed", async ({ page }) => {
   // The earlier picks keep their places.
   await expect(items.first()).toContainText(WOODWORKING.videos[0].title);
 
-  // Nothing is left, so the button gives way to a note.
+  // Nothing is left, so the button gives way to the end of the feed.
   await page.getByRole("button", { name: "Show more" }).click();
-  await expect(page.getByText("That's everything for today.")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "That's today." }),
+  ).toBeVisible();
   await expect(page.getByRole("button", { name: "Show more" })).toHaveCount(0);
   await expect(items).toHaveCount(before + 1);
 });

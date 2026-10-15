@@ -11,12 +11,13 @@ from homefeed_api.main import app, get_feed_poll, get_gateway
 from homefeed_core import feeds
 from homefeed_core.candidates import RELATED, SUBSCRIPTION, record
 from homefeed_core.config import get_settings
+from homefeed_core.curation import subscribe_tag
 from homefeed_core.db import get_session_factory
 from homefeed_core.feedback import MORE, set_feedback
 from homefeed_core.gateway.fake import FakeGateway
 from homefeed_core.llm_tags import TAG_PROMPT_VERSION, LLMTags, store_tags
 from homefeed_core.ratings import set_rating
-from homefeed_core.tags import ProposedTag, set_llm_tags
+from homefeed_core.tags import ProposedTag, resolve_tag, set_llm_tags
 from homefeed_core.watch_events import record_watch_event
 
 WOOD = "UC" + "w" * 22
@@ -537,3 +538,102 @@ def test_discovery_videos_carry_feedback_tags_and_llm_scores(client: TestClient)
     assert item["feedback"] == 1
     assert item["tags"] == [{"slug": "birds", "label": "Birds"}]
     assert item["llm"] == {"depth": 0.2, "clickbait": 0.9, "rage_bait": 0.0}
+
+
+# Channel ids for the videos of `add_outside`, leaving out `w` and `b`, the seeded channels.
+OUTSIDE_LETTERS = "acdefghijklmnopqrstuvxyz"
+
+
+def add_outside(letter: str, *, tags: list[str] | None = None) -> str:
+    """A video on an unsubscribed channel of its own, found as related to a video; its id."""
+    channel_id = "UC" + letter * 22
+    video_id = f"{letter}0000000000"
+    with get_session_factory().begin() as session:
+        session.execute(
+            text("INSERT INTO channels (id, title) VALUES (:id, :title)"),
+            {"id": channel_id, "title": f"Outside {letter}"},
+        )
+        session.execute(
+            text("INSERT INTO videos (id, channel_id, title) VALUES (:id, :channel, 'Far')"),
+            {"id": video_id, "channel": channel_id},
+        )
+        record(session, [video_id], source=RELATED, source_detail="w0000000000")
+        if tags:
+            proposals = [ProposedTag(tag, 0.9) for tag in tags]
+            set_llm_tags(session, video_id, proposals, prompt_version=TAG_PROMPT_VERSION)
+    return video_id
+
+
+def shown_by_discovery(client: TestClient) -> set[str]:
+    return {item["video_id"] for item in client.get("/discover/videos").json()}
+
+
+def test_wildcards_are_empty_without_candidates_outside(client: TestClient) -> None:
+    seed()
+
+    response = client.get("/feeds/wildcards")
+
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+def test_wildcards_leave_out_what_discovery_shows(client: TestClient) -> None:
+    seed()
+    # Discovery shows ten of these (one per channel); the rest are the wildcards' to draw.
+    outside = [add_outside(letter) for letter in OUTSIDE_LETTERS[:13]]
+    shown = shown_by_discovery(client)
+
+    response = client.get("/feeds/wildcards", params={"limit": 20})
+
+    assert response.status_code == 200, response.text
+    items = response.json()
+    assert len(shown) == feeds.DISCOVERY_SIZE
+    assert {item["video_id"] for item in items} == set(outside) - shown
+    item = items[0]
+    assert item["explanation"] == "Wildcard: outside the topics you follow"
+    assert item["source"] == RELATED
+    assert set(item["breakdown"]) >= {"final", "channel", "similarity"}
+    assert (item["channel_subscribed"], item["feedback"], item["llm"]) == (False, None, None)
+
+
+def test_wildcards_come_from_outside_the_topics_i_follow_and_mute(client: TestClient) -> None:
+    seed()
+    plain = [add_outside(letter) for letter in OUTSIDE_LETTERS[:11]]
+    muted = add_outside(OUTSIDE_LETTERS[11], tags=["Drama"])
+    other = add_outside(OUTSIDE_LETTERS[12], tags=["Birds"])
+    with get_session_factory().begin() as session:
+        drama = resolve_tag(session, "Drama")
+        assert drama is not None
+        subscribe_tag(session, drama, weight=-0.5)
+    # The muted one ranks last, so Discovery doesn't show it: only the rule leaves it out.
+    shown = shown_by_discovery(client)
+    assert muted not in shown
+
+    items = client.get("/feeds/wildcards", params={"limit": 20}).json()
+
+    drawn = {item["video_id"] for item in items}
+    assert muted not in drawn
+    assert drawn == (set(plain) | {other}) - shown
+
+
+def test_wildcards_limit(client: TestClient) -> None:
+    seed()
+    for letter in OUTSIDE_LETTERS[:15]:  # five beyond what Discovery shows
+        add_outside(letter)
+
+    assert len(client.get("/feeds/wildcards").json()) == 3  # three by default
+    assert len(client.get("/feeds/wildcards", params={"limit": 5}).json()) == 5
+    assert len(client.get("/feeds/wildcards", params={"limit": 1}).json()) == 1
+    assert client.get("/feeds/wildcards", params={"limit": 0}).status_code == 422
+    assert client.get("/feeds/wildcards", params={"limit": 21}).status_code == 422
+
+
+def test_wildcards_leave_out_todays_feed(client: TestClient) -> None:
+    seed()
+    outside = [add_outside(letter) for letter in OUTSIDE_LETTERS[:12]]
+    assert len(client.get("/feeds/wildcards").json()) == 2
+
+    feed = client.post("/feed/refresh").json()
+
+    assert set(outside) <= {item["video_id"] for item in feed["items"]}
+    assert client.get("/feeds/wildcards").json() == []

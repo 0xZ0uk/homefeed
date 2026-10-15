@@ -1,90 +1,79 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowDownUp, EllipsisVertical, EyeOff } from "lucide-react";
-import { useState } from "react";
+import { ArrowDownUp } from "lucide-react";
+import { useId, useState, type ReactNode } from "react";
 
 import { ActionStatusLine, useActionStatus } from "#/components/ActionStatus";
-import {
-  CardActions,
-  RateButton,
-  useFeedbackToggle,
-  useLater,
-} from "#/components/CardActions";
-import { VideoCard } from "#/components/VideoCard";
+import { FeedCard } from "#/components/FeedCard";
+import { FeedEnd } from "#/components/FeedEnd";
+import { useFeedActions } from "#/components/use-feed-actions";
 import { Button } from "#/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuGroup,
-  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu";
+import { undismissedItems } from "#/lib/dismiss";
 import {
-  UNDONE_MESSAGE,
-  ratedMessage,
-  withRating,
-  type ActionStatus,
-} from "#/lib/card-actions";
-import {
-  DISMISS_GROUP_LABEL,
-  DISMISS_REASONS,
-  NOT_DISMISSED,
-  dismissedMessage,
-  restoredMessage,
-  undismissedItems,
-  withItemDismissal,
-  withSavedDismissal,
-} from "#/lib/dismiss";
-import { withFeedback } from "#/lib/feedback";
-import {
+  FEED_FILTERS,
   FEED_SORTS,
-  LENGTH_FILTERS,
   isFeedSort,
-  matchesLength,
+  matchesFilter,
   sortFeedItems,
+  type FeedFilter,
   type FeedSort,
-  type LengthFilter,
 } from "#/lib/feed-grid";
-import { cn } from "#/lib/utils";
 import {
-  dismissItem,
+  LANES,
+  emptyReason,
+  laneEmptyMessage,
+  splitLanes,
+} from "#/lib/feed-lanes";
+import { cn } from "#/lib/utils";
+import { discoveryVideosQuery } from "#/server/discover";
+import {
   feedQuery,
   loadMoreFeed,
   todayFeedQuery,
-  undismissItem,
   type Feed,
-  type FeedItem,
 } from "#/server/feeds";
-import { ratingQuery, removeRating, saveRating } from "#/server/ratings";
 
 /**
- * A feed as a fixed, ordered grid of video cards, with chips to narrow it by
- * length and a menu to sort it (ranked, the feed's own order, by default).
+ * A feed as a fixed, ordered grid of video cards in two lanes, "New to you"
+ * (from channels I don't follow) and "From your channels", with chips to narrow
+ * it by what I'm in the mood for (new to me, quick, medium, deep dives) and a
+ * menu to sort it (ranked, the feed's own order, by default). The chips and
+ * the sort apply to both lanes, and a lane with nothing to show says why.
  * Every card links to its watch page, says why it's there (with its score
  * breakdown under "Details"), and has quick actions that steer the feed:
  * "More like this", "Less like this" and "Later"; a watched card can be rated
  * on the spot. What an action did is said in a status line hanging under the
  * chips, with an Undo. There is deliberately no infinite scroll: today's feed
  * ends in a "Show more" button that appends the next page of picks when
- * pressed.
+ * pressed, and once that has nothing more, in a closing block (see `FeedEnd`).
  *
  * With `dismissible` (today's feed), each card's menu can dismiss it (with an
  * optional reason, under "Not for me"; the status line offers to restore it)
  * and dismissed items are hidden, and "Show more" is offered; otherwise items
- * are shown, marked dismissed, and the feed is fixed.
+ * are shown, marked dismissed, and the feed is fixed. A `shelf` is shown at
+ * the top of the "New to you" lane, e.g. the Discovery carousel, which is a
+ * shelf of picks of its own: the chips and the sort don't touch it.
  */
 export function FeedList({
   feed,
   dismissible = false,
+  shelf,
 }: {
   feed: Feed;
   dismissible?: boolean;
+  shelf?: ReactNode;
 }) {
   // One "now" per render pass keeps every item's age consistent.
   const [now] = useState(() => new Date());
-  const [filter, setFilter] = useState<LengthFilter>("all");
+  const [filter, setFilter] = useState<FeedFilter>("all");
   const [sort, setSort] = useState<FeedSort>("ranked");
   const { status, announce, ref: statusRef } = useActionStatus();
   const actions = useFeedActions(feed, announce);
@@ -98,11 +87,19 @@ export function FeedList({
       </p>
     );
   }
-  const shown = dismissible ? undismissedItems(feed.items) : feed.items;
-  const items = sortFeedItems(
-    shown.filter((item) => matchesLength(item.duration_seconds, filter)),
-    sort,
+  const kept = dismissible ? undismissedItems(feed.items) : feed.items;
+  // Each lane as the feed has it, without its dismissed videos and as shown.
+  const inFeed = splitLanes(feed.items);
+  const undismissed = splitLanes(kept);
+  const shown = splitLanes(
+    sortFeedItems(
+      kept.filter((item) => matchesFilter(item, filter)),
+      sort,
+    ),
   );
+  const filterLabel =
+    FEED_FILTERS.find(({ value }) => value === filter)?.label ?? "";
+
   return (
     <div className="flex flex-col gap-3">
       <div
@@ -111,10 +108,10 @@ export function FeedList({
       >
         <div
           role="group"
-          aria-label="Filter by length"
+          aria-label="Filter by intent"
           className="flex min-w-0 flex-1 gap-3 overflow-x-auto"
         >
-          {LENGTH_FILTERS.map(({ value, label }) => (
+          {FEED_FILTERS.map(({ value, label }) => (
             <Button
               key={value}
               type="button"
@@ -136,37 +133,96 @@ export function FeedList({
           className="absolute top-full left-1 mt-1 max-w-[calc(100%-0.5rem)]"
         />
       </div>
-      {items.length === 0 ? (
-        <p className="py-16 text-center text-muted-foreground">
-          {shown.length === 0
-            ? "You've dismissed everything in this feed. Refresh it for new picks; dismissed videos won't come back."
-            : "Nothing of that length in this feed."}
-        </p>
-      ) : (
-        <ol
-          aria-label="Feed"
-          className="grid grid-cols-1 gap-x-4 gap-y-10 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4"
-        >
-          {items.map((item) => (
-            <FeedCard
-              key={item.id}
-              item={item}
-              now={now}
-              actions={actions}
-              announce={announce}
-              dismissible={dismissible}
-            />
-          ))}
-        </ol>
-      )}
+      {LANES.map(({ id, title }) => {
+        const reason = emptyReason(
+          inFeed[id].length,
+          undismissed[id].length,
+          shown[id].length,
+        );
+        return (
+          <Lane
+            key={id}
+            title={title}
+            count={shown[id].length}
+            shelf={id === "fresh" ? shelf : undefined}
+            empty={reason && laneEmptyMessage(id, reason, filterLabel)}
+          >
+            {shown[id].map((item) => (
+              <FeedCard
+                key={item.id}
+                item={item}
+                now={now}
+                actions={actions}
+                announce={announce}
+                dismissible={dismissible}
+              />
+            ))}
+          </Lane>
+        );
+      })}
       {dismissible && <ShowMore more={more} />}
+      {dismissible && more.exhausted && (
+        <FeedEnd now={now} announce={announce} />
+      )}
     </div>
   );
 }
 
 /**
+ * One lane of the feed: its heading with how many videos it shows, an optional
+ * `shelf` of extra picks, and the videos as an ordered grid, or `empty` (what
+ * to say when there are none).
+ */
+function Lane({
+  title,
+  count,
+  shelf,
+  empty,
+  children,
+}: {
+  title: string;
+  count: number;
+  shelf?: ReactNode;
+  empty: string | null;
+  children: ReactNode;
+}) {
+  const headingId = useId();
+  return (
+    <section aria-labelledby={headingId} className="flex flex-col gap-4 pt-2">
+      <h2 id={headingId} className="text-xl font-bold">
+        {title}
+        {/* Inline, not flex items: a screen reader reads "New to you, 12
+            videos" without a gap before the comma. */}
+        <span
+          aria-hidden="true"
+          className="ml-2.5 text-base font-normal text-muted-foreground tabular-nums"
+        >
+          {count}
+        </span>
+        <span className="sr-only">
+          , {count} {count === 1 ? "video" : "videos"}
+        </span>
+      </h2>
+      {shelf}
+      {empty ? (
+        <p className="py-6 text-muted-foreground">{empty}</p>
+      ) : (
+        <ol
+          aria-label={title}
+          className="grid grid-cols-1 gap-x-4 gap-y-10 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4"
+        >
+          {children}
+        </ol>
+      )}
+    </section>
+  );
+}
+
+/**
  * Appending the next page of picks to a stored feed. `exhausted` is set when
- * a press added nothing, and lasts until the feed itself is replaced.
+ * a press added nothing, and lasts until the feed itself is replaced. What
+ * Discovery shows leaves out what the feed holds, so it's loaded again once
+ * the feed has grown.
  */
 function useShowMore(feed: Feed) {
   const queryClient = useQueryClient();
@@ -181,6 +237,11 @@ function useShowMore(feed: Feed) {
       setExhaustedFeedId(count > 0 ? null : feed.id);
       queryClient.setQueryData(todayFeedQuery.queryKey, next);
       queryClient.setQueryData(feedQuery(feed.date).queryKey, next);
+      if (count > 0) {
+        void queryClient.invalidateQueries({
+          queryKey: discoveryVideosQuery.queryKey,
+        });
+      }
     },
   });
 
@@ -193,14 +254,24 @@ function useShowMore(feed: Feed) {
   };
 }
 
-/** The "Show more" button under the grid, with its outcome announced. */
+/**
+ * The "Show more" button under the lanes, with its outcome announced. Once
+ * there is nothing more the button goes and the closing block takes over; the
+ * status line then only says so for those who can't see it.
+ */
 function ShowMore({ more }: { more: ReturnType<typeof useShowMore> }) {
   return (
-    <div className="flex flex-col items-center gap-3 pb-6">
+    <div
+      className={cn(
+        "flex flex-col items-center gap-3",
+        !more.exhausted && "pb-6",
+      )}
+    >
       <p
         role="status"
         className={cn(
           "text-sm empty:sr-only",
+          more.exhausted && "sr-only",
           more.failed ? "text-destructive" : "text-muted-foreground",
         )}
       >
@@ -264,285 +335,6 @@ function SortMenu({
               </DropdownMenuRadioItem>
             ))}
           </DropdownMenuRadioGroup>
-        </DropdownMenuGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
-type Dismissal = Pick<FeedItem, "dismissed_at" | "dismiss_reason">;
-
-/** The key every cached feed starts with (today's, and one by date). */
-const FEED_KEY = ["feed"] as const;
-
-/**
- * What the cards of a feed do to it, each shown at once, said in the status
- * line and undoable from it. A change first stops a reload of the feed on its
- * way from putting the older copy back over it; one that can't be saved is
- * taken back and says so, and the feed is loaded again, since a failed request
- * doesn't say whether it got there.
- *
- * - Dismissing an item hides it, and restoring it (the Undo) brings it back.
- *   Both move focus to the status line, since the item, and the focused control
- *   in it, is gone or back. They run in order, so a quick Undo can't overtake
- *   its dismissal, and what the server answers only settles the item's
- *   timestamp, never undoing what happened on screen in the meantime.
- * - "More like this" and "less like this" (see `useFeedbackToggle`) and
- *   ratings change the video wherever it is in the feed, as they are about the
- *   video, not the item.
- */
-function useFeedActions(feed: Feed, announce: (status: ActionStatus) => void) {
-  const queryClient = useQueryClient();
-
-  /** Rewrites the feed wherever it is cached: as today's, and by its date. */
-  function update(change: (old: Feed) => Feed) {
-    const apply = (old: Feed | null | undefined) => (old ? change(old) : old);
-    queryClient.setQueryData(todayFeedQuery.queryKey, apply);
-    queryClient.setQueryData(feedQuery(feed.date).queryKey, apply);
-  }
-  const cancelReloads = () => queryClient.cancelQueries({ queryKey: FEED_KEY });
-  const reload = () => queryClient.invalidateQueries({ queryKey: FEED_KEY });
-
-  function restore(restoration: { item: FeedItem; dismissed: Dismissal }) {
-    restoring.mutate(restoration);
-  }
-
-  const restoring = useMutation({
-    scope: { id: "feed-item-dismissal" },
-    mutationFn: ({ item }: { item: FeedItem; dismissed: Dismissal }) =>
-      undismissItem({ data: { id: item.id } }),
-    onMutate: async ({ item }) => {
-      await cancelReloads();
-      update((old) => withItemDismissal(old, item.id, NOT_DISMISSED));
-      announce({
-        ok: true,
-        message: restoredMessage(item.title),
-        focus: true,
-      });
-    },
-    onSuccess: (saved) => update((old) => withSavedDismissal(old, saved)),
-    onError: (_error, restoration) => {
-      const { item, dismissed } = restoration;
-      update((old) => withItemDismissal(old, item.id, dismissed));
-      // The Undo is offered again: the card is hidden, with nothing else to press.
-      announce({
-        ok: false,
-        message: `Couldn't restore “${item.title}”. Try again.`,
-        undo: () => restore(restoration),
-        focus: true,
-      });
-      reload();
-    },
-  });
-
-  const dismissal = useMutation({
-    scope: { id: "feed-item-dismissal" },
-    mutationFn: ({ item, reason }: { item: FeedItem; reason: string | null }) =>
-      dismissItem({ data: { id: item.id, reason } }),
-    onMutate: async ({ item, reason }) => {
-      await cancelReloads();
-      const dismissed = {
-        dismissed_at: new Date().toISOString(),
-        dismiss_reason: reason,
-      };
-      update((old) => withItemDismissal(old, item.id, dismissed));
-      announce({
-        ok: true,
-        message: dismissedMessage(item.title),
-        focus: true,
-        undo: () => restore({ item, dismissed }),
-      });
-    },
-    onSuccess: (saved) => update((old) => withSavedDismissal(old, saved)),
-    onError: (_error, { item }) => {
-      update((old) =>
-        withItemDismissal(old, item.id, {
-          dismissed_at: item.dismissed_at,
-          dismiss_reason: item.dismiss_reason,
-        }),
-      );
-      announce({
-        ok: false,
-        message: `Couldn't dismiss “${item.title}”. Try again later.`,
-        focus: true,
-      });
-      reload();
-    },
-  });
-
-  const toggleFeedback = useFeedbackToggle({
-    apply: async (videoId, signal) => {
-      await cancelReloads();
-      update((old) => {
-        const items = withFeedback(old.items, videoId, signal);
-        return items === old.items ? old : { ...old, items };
-      });
-    },
-    reload,
-    announce,
-  });
-
-  const ratingChange = useMutation({
-    scope: { id: "video-rating" },
-    mutationFn: ({ videoId, score }: RatingChange) =>
-      score === null
-        ? removeRating({ data: { videoId } }).then(() => null)
-        : saveRating({ data: { videoId, score } }),
-    onMutate: async ({ videoId, score }) => {
-      await cancelReloads();
-      update((old) => rated(old, videoId, score));
-    },
-    // The watch page shows the rating without asking for it again.
-    onSuccess: (saved, { videoId }) =>
-      queryClient.setQueryData(ratingQuery(videoId).queryKey, saved),
-    onError: (_error, { videoId, title, before }) => {
-      update((old) => rated(old, videoId, before));
-      announce({
-        ok: false,
-        message: `Couldn't save your rating of “${title}”. Try again.`,
-      });
-      reload();
-    },
-  });
-
-  function rate(item: FeedItem, score: number | null, undoing = false) {
-    ratingChange.mutate({
-      videoId: item.video_id,
-      title: item.title,
-      score,
-      before: item.rating,
-    });
-    announce(
-      undoing || score === null
-        ? { ok: true, message: UNDONE_MESSAGE, focus: true }
-        : {
-            ok: true,
-            message: ratedMessage(item.title, score),
-            undo: () => rate({ ...item, rating: score }, item.rating, true),
-          },
-    );
-  }
-
-  return {
-    dismiss: (item: FeedItem, reason: string | null) =>
-      dismissal.mutate({ item, reason }),
-    toggleFeedback,
-    rate,
-  };
-}
-
-interface RatingChange {
-  videoId: string;
-  title: string;
-  /** The new rating; null takes it off. */
-  score: number | null;
-  /** The rating before, to go back to if saving fails. */
-  before: number | null;
-}
-
-/** `feed` with the rating of a video set (null clears it) wherever it is. */
-function rated(feed: Feed, videoId: string, score: number | null): Feed {
-  const items = withRating(feed.items, videoId, score);
-  return items === feed.items ? feed : { ...feed, items };
-}
-
-/**
- * One feed item as a card: its reason, chips and quick actions (see
- * `VideoCard`), a button to rate it once it's watched, and (in a feed that
- * can be dismissed from) a menu to dismiss it.
- */
-function FeedCard({
-  item,
-  now,
-  actions,
-  announce,
-  dismissible,
-}: {
-  item: FeedItem;
-  now: Date;
-  actions: ReturnType<typeof useFeedActions>;
-  announce: (status: ActionStatus) => void;
-  dismissible: boolean;
-}) {
-  const queue = useLater(item, announce);
-
-  return (
-    <VideoCard
-      video={item}
-      now={now}
-      menu={
-        dismissible && (
-          <CardMenu
-            title={item.title}
-            onDismiss={(reason) => actions.dismiss(item, reason)}
-          />
-        )
-      }
-      rate={
-        <RateButton
-          title={item.title}
-          rating={item.rating}
-          onRate={(score) => actions.rate(item, score)}
-        />
-      }
-      actions={
-        <CardActions
-          title={item.title}
-          feedback={item.feedback}
-          onFeedback={(pressed) => actions.toggleFeedback(item, pressed)}
-          queue={queue}
-        />
-      }
-    />
-  );
-}
-
-/**
- * A card's "more actions" menu: the ways to dismiss it, grouped as "Not for
- * me", with or without a reason.
- */
-function CardMenu({
-  title,
-  onDismiss,
-}: {
-  title: string;
-  onDismiss: (reason: string | null) => void;
-}) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <Button
-            variant="ghost"
-            size="icon"
-            className="relative z-10 -mt-1 -mr-2"
-          />
-        }
-        aria-label={`More actions for ${title}`}
-      >
-        <EllipsisVertical className="size-5" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56 py-2">
-        <DropdownMenuGroup>
-          <DropdownMenuLabel className="px-3">
-            {DISMISS_GROUP_LABEL}
-          </DropdownMenuLabel>
-          {DISMISS_REASONS.map((reason) => (
-            <DropdownMenuItem
-              key={reason}
-              onClick={() => onDismiss(reason)}
-              className="px-3 py-2"
-            >
-              <EyeOff />
-              {reason}
-            </DropdownMenuItem>
-          ))}
-          <DropdownMenuItem
-            onClick={() => onDismiss(null)}
-            className="px-3 py-2 pl-9.5 text-muted-foreground"
-          >
-            No reason
-          </DropdownMenuItem>
         </DropdownMenuGroup>
       </DropdownMenuContent>
     </DropdownMenu>

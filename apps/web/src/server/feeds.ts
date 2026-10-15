@@ -4,10 +4,14 @@ import {
   extendFeed,
   getFeed,
   getTodayFeed,
+  getWildcards,
+  listFeeds,
   refreshFeed,
   setVideoFeedback,
   undismissFeedItem,
+  type DiscoveryItemOut,
   type FeedOut,
+  type FeedSummaryOut,
 } from "@homefeed/api-client";
 import { queryOptions } from "@tanstack/react-query";
 import { createServerFn } from "@tanstack/react-start";
@@ -21,6 +25,14 @@ import { apiClient } from "#/server/api";
 
 export type Feed = FeedOut;
 export type FeedItem = FeedOut["items"][number];
+export type FeedSummary = FeedSummaryOut;
+/** A video from outside the topics I follow: a card of its own, not a feed item. */
+export type Wildcard = DiscoveryItemOut;
+
+/** How many videos "Show 3 wildcards" shows. */
+export const WILDCARDS_LIMIT = 3;
+/** How many of the latest feeds to look through for one with leftovers. */
+export const FEED_HISTORY = 7;
 
 /** Today's feed, or null when none has been built yet. */
 const fetchTodayFeed = createServerFn({ method: "GET" }).handler(
@@ -49,6 +61,30 @@ const fetchFeed = createServerFn({ method: "GET" })
       `Couldn't load the feed for ${data.date} (${response?.status})`,
     );
   });
+
+/** The latest feed of each of the last few days, newest first. */
+const fetchFeedList = createServerFn({ method: "GET" }).handler(
+  async (): Promise<FeedSummary[]> => {
+    const { data } = await listFeeds({
+      client: apiClient(),
+      query: { limit: FEED_HISTORY },
+      throwOnError: true,
+    });
+    return data;
+  },
+);
+
+/** A few videos on topics I don't follow, the same all day. */
+const fetchWildcards = createServerFn({ method: "GET" }).handler(
+  async (): Promise<Wildcard[]> => {
+    const { data } = await getWildcards({
+      client: apiClient(),
+      query: { limit: WILDCARDS_LIMIT },
+      throwOnError: true,
+    });
+    return data;
+  },
+);
 
 /** Poll subscriptions and build a new feed for today. */
 export const rebuildFeed = createServerFn({ method: "POST" }).handler(
@@ -160,3 +196,20 @@ export const feedQuery = (date: string) =>
     queryKey: ["feed", date],
     queryFn: () => fetchFeed({ data: { date } }),
   });
+
+/** The days that have a feed, to find the last one when today has none yet. */
+export const feedListQuery = queryOptions({
+  queryKey: ["feeds"],
+  queryFn: () => fetchFeedList(),
+});
+
+/**
+ * The wildcards for the end of the feed. They are the same all day, so they
+ * are kept for a while; building a new feed invalidates them, since what's in
+ * it changes.
+ */
+export const wildcardsQuery = queryOptions({
+  queryKey: ["wildcards", WILDCARDS_LIMIT],
+  queryFn: () => fetchWildcards(),
+  staleTime: 5 * 60 * 1000,
+});
