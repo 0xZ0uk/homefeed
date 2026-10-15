@@ -1,20 +1,15 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import {
-  ArrowDownUp,
-  CircleCheck,
-  Compass,
-  EllipsisVertical,
-  EyeOff,
-  ListMinus,
-  ListPlus,
-  Pin,
-  type LucideIcon,
-} from "lucide-react";
-import { useRef, useState, type RefObject } from "react";
+import { ArrowDownUp, EllipsisVertical, EyeOff } from "lucide-react";
+import { useState } from "react";
 
-import { QueueStatus, useQueueToggle } from "#/components/QueueButton";
+import { ActionStatusLine, useActionStatus } from "#/components/ActionStatus";
+import {
+  CardActions,
+  RateButton,
+  useFeedbackToggle,
+  useLater,
+} from "#/components/CardActions";
 import { VideoCard } from "#/components/VideoCard";
-import { WhyThisPopover } from "#/components/WhyThisPopover";
 import { Button } from "#/components/ui/button";
 import {
   DropdownMenu,
@@ -24,14 +19,25 @@ import {
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu";
 import {
+  UNDONE_MESSAGE,
+  ratedMessage,
+  withRating,
+  type ActionStatus,
+} from "#/lib/card-actions";
+import {
+  DISMISS_GROUP_LABEL,
   DISMISS_REASONS,
+  NOT_DISMISSED,
+  dismissedMessage,
+  restoredMessage,
   undismissedItems,
   withItemDismissal,
+  withSavedDismissal,
 } from "#/lib/dismiss";
+import { withFeedback } from "#/lib/feedback";
 import {
   FEED_SORTS,
   LENGTH_FILTERS,
@@ -47,21 +53,27 @@ import {
   feedQuery,
   loadMoreFeed,
   todayFeedQuery,
+  undismissItem,
   type Feed,
   type FeedItem,
 } from "#/server/feeds";
+import { ratingQuery, removeRating, saveRating } from "#/server/ratings";
 
 /**
- * A feed as a fixed, ordered grid of video cards, YouTube-style, with chips
- * to narrow it by length and a menu to sort it (ranked, the feed's own order,
- * by default). Every card links to its watch page and has an info button on
- * its thumbnail saying why it's there, with its score breakdown; videos
- * already watched are greyed out. There is deliberately no infinite scroll: today's feed ends in a
- * "Show more" button that appends the next page of picks when pressed.
+ * A feed as a fixed, ordered grid of video cards, with chips to narrow it by
+ * length and a menu to sort it (ranked, the feed's own order, by default).
+ * Every card links to its watch page, says why it's there (with its score
+ * breakdown under "Details"), and has quick actions that steer the feed:
+ * "More like this", "Less like this" and "Later"; a watched card can be rated
+ * on the spot. What an action did is said in a status line hanging under the
+ * chips, with an Undo. There is deliberately no infinite scroll: today's feed
+ * ends in a "Show more" button that appends the next page of picks when
+ * pressed.
  *
  * With `dismissible` (today's feed), each card's menu can dismiss it (with an
- * optional reason) and dismissed items are hidden, and "Show more" is offered;
- * otherwise items are shown, marked dismissed, and the feed is fixed.
+ * optional reason, under "Not for me"; the status line offers to restore it)
+ * and dismissed items are hidden, and "Show more" is offered; otherwise items
+ * are shown, marked dismissed, and the feed is fixed.
  */
 export function FeedList({
   feed,
@@ -74,8 +86,8 @@ export function FeedList({
   const [now] = useState(() => new Date());
   const [filter, setFilter] = useState<LengthFilter>("all");
   const [sort, setSort] = useState<FeedSort>("ranked");
-  const statusRef = useRef<HTMLParagraphElement>(null);
-  const { status, dismiss } = useDismiss(feed, statusRef);
+  const { status, announce, ref: statusRef } = useActionStatus();
+  const actions = useFeedActions(feed, announce);
   const more = useShowMore(feed);
 
   if (feed.items.length === 0) {
@@ -116,22 +128,14 @@ export function FeedList({
           ))}
         </div>
         <SortMenu sort={sort} onSort={setSort} />
+        {/* Hangs under the bar, so it's in view wherever the page is scrolled to.
+            Focus moves here when a card's control is gone, e.g. a dismissed card. */}
+        <ActionStatusLine
+          status={status}
+          statusRef={statusRef}
+          className="absolute top-full left-1 mt-1 max-w-[calc(100%-0.5rem)]"
+        />
       </div>
-      {/* Focus moves here when a dismissed card disappears from the grid. */}
-      <p
-        ref={statusRef}
-        role="status"
-        tabIndex={-1}
-        className="-mt-2 text-sm focus:outline-none empty:hidden"
-      >
-        {status && (
-          <span
-            className={status.ok ? "text-muted-foreground" : "text-destructive"}
-          >
-            {status.message}
-          </span>
-        )}
-      </p>
       {items.length === 0 ? (
         <p className="py-16 text-center text-muted-foreground">
           {shown.length === 0
@@ -148,9 +152,9 @@ export function FeedList({
               key={item.id}
               item={item}
               now={now}
-              onDismiss={
-                dismissible ? (reason) => dismiss(item, reason) : undefined
-              }
+              actions={actions}
+              announce={announce}
+              dismissible={dismissible}
             />
           ))}
         </ol>
@@ -196,7 +200,7 @@ function ShowMore({ more }: { more: ReturnType<typeof useShowMore> }) {
       <p
         role="status"
         className={cn(
-          "text-sm empty:hidden",
+          "text-sm empty:sr-only",
           more.failed ? "text-destructive" : "text-muted-foreground",
         )}
       >
@@ -266,141 +270,243 @@ function SortMenu({
   );
 }
 
-type DismissStatus = { ok: boolean; message: string };
+type Dismissal = Pick<FeedItem, "dismissed_at" | "dismiss_reason">;
+
+/** The key every cached feed starts with (today's, and one by date). */
+const FEED_KEY = ["feed"] as const;
 
 /**
- * Dismissing an item: it's hidden at once and restored if the API call fails.
- * Both outcomes are announced in a status message that takes focus, since the
- * item (and the focused menu in it) is gone.
+ * What the cards of a feed do to it, each shown at once, said in the status
+ * line and undoable from it. A change first stops a reload of the feed on its
+ * way from putting the older copy back over it; one that can't be saved is
+ * taken back and says so, and the feed is loaded again, since a failed request
+ * doesn't say whether it got there.
+ *
+ * - Dismissing an item hides it, and restoring it (the Undo) brings it back.
+ *   Both move focus to the status line, since the item, and the focused control
+ *   in it, is gone or back. They run in order, so a quick Undo can't overtake
+ *   its dismissal, and what the server answers only settles the item's
+ *   timestamp, never undoing what happened on screen in the meantime.
+ * - "More like this" and "less like this" (see `useFeedbackToggle`) and
+ *   ratings change the video wherever it is in the feed, as they are about the
+ *   video, not the item.
  */
-function useDismiss(
-  feed: Feed,
-  statusRef: RefObject<HTMLParagraphElement | null>,
-) {
+function useFeedActions(feed: Feed, announce: (status: ActionStatus) => void) {
   const queryClient = useQueryClient();
-  const [status, setStatus] = useState<DismissStatus | null>(null);
 
-  function update(
-    itemId: number,
-    dismissal: Pick<FeedItem, "dismissed_at" | "dismiss_reason">,
-  ) {
-    const apply = (old: Feed | null | undefined) =>
-      old ? withItemDismissal(old, itemId, dismissal) : old;
+  /** Rewrites the feed wherever it is cached: as today's, and by its date. */
+  function update(change: (old: Feed) => Feed) {
+    const apply = (old: Feed | null | undefined) => (old ? change(old) : old);
     queryClient.setQueryData(todayFeedQuery.queryKey, apply);
     queryClient.setQueryData(feedQuery(feed.date).queryKey, apply);
   }
+  const cancelReloads = () => queryClient.cancelQueries({ queryKey: FEED_KEY });
+  const reload = () => queryClient.invalidateQueries({ queryKey: FEED_KEY });
 
-  function announce(next: DismissStatus) {
-    setStatus(next);
-    statusRef.current?.focus();
+  function restore(restoration: { item: FeedItem; dismissed: Dismissal }) {
+    restoring.mutate(restoration);
   }
 
-  const mutation = useMutation({
-    mutationFn: ({ item, reason }: { item: FeedItem; reason: string | null }) =>
-      dismissItem({ data: { id: item.id, reason } }),
-    onMutate: ({ item, reason }) => {
-      update(item.id, {
-        dismissed_at: new Date().toISOString(),
-        dismiss_reason: reason,
+  const restoring = useMutation({
+    scope: { id: "feed-item-dismissal" },
+    mutationFn: ({ item }: { item: FeedItem; dismissed: Dismissal }) =>
+      undismissItem({ data: { id: item.id } }),
+    onMutate: async ({ item }) => {
+      await cancelReloads();
+      update((old) => withItemDismissal(old, item.id, NOT_DISMISSED));
+      announce({
+        ok: true,
+        message: restoredMessage(item.title),
+        focus: true,
       });
-      announce({ ok: true, message: `Dismissed “${item.title}”.` });
     },
-    onSuccess: (saved) => update(saved.id, saved),
-    onError: (_error, { item }) => {
-      update(item.id, item);
+    onSuccess: (saved) => update((old) => withSavedDismissal(old, saved)),
+    onError: (_error, restoration) => {
+      const { item, dismissed } = restoration;
+      update((old) => withItemDismissal(old, item.id, dismissed));
+      // The Undo is offered again: the card is hidden, with nothing else to press.
       announce({
         ok: false,
-        message: `Couldn't dismiss “${item.title}”. Try again later.`,
+        message: `Couldn't restore “${item.title}”. Try again.`,
+        undo: () => restore(restoration),
+        focus: true,
       });
+      reload();
     },
   });
 
-  const dismiss = (item: FeedItem, reason: string | null) =>
-    mutation.mutate({ item, reason });
-  return { status, dismiss };
+  const dismissal = useMutation({
+    scope: { id: "feed-item-dismissal" },
+    mutationFn: ({ item, reason }: { item: FeedItem; reason: string | null }) =>
+      dismissItem({ data: { id: item.id, reason } }),
+    onMutate: async ({ item, reason }) => {
+      await cancelReloads();
+      const dismissed = {
+        dismissed_at: new Date().toISOString(),
+        dismiss_reason: reason,
+      };
+      update((old) => withItemDismissal(old, item.id, dismissed));
+      announce({
+        ok: true,
+        message: dismissedMessage(item.title),
+        focus: true,
+        undo: () => restore({ item, dismissed }),
+      });
+    },
+    onSuccess: (saved) => update((old) => withSavedDismissal(old, saved)),
+    onError: (_error, { item }) => {
+      update((old) =>
+        withItemDismissal(old, item.id, {
+          dismissed_at: item.dismissed_at,
+          dismiss_reason: item.dismiss_reason,
+        }),
+      );
+      announce({
+        ok: false,
+        message: `Couldn't dismiss “${item.title}”. Try again later.`,
+        focus: true,
+      });
+      reload();
+    },
+  });
+
+  const toggleFeedback = useFeedbackToggle({
+    apply: async (videoId, signal) => {
+      await cancelReloads();
+      update((old) => {
+        const items = withFeedback(old.items, videoId, signal);
+        return items === old.items ? old : { ...old, items };
+      });
+    },
+    reload,
+    announce,
+  });
+
+  const ratingChange = useMutation({
+    scope: { id: "video-rating" },
+    mutationFn: ({ videoId, score }: RatingChange) =>
+      score === null
+        ? removeRating({ data: { videoId } }).then(() => null)
+        : saveRating({ data: { videoId, score } }),
+    onMutate: async ({ videoId, score }) => {
+      await cancelReloads();
+      update((old) => rated(old, videoId, score));
+    },
+    // The watch page shows the rating without asking for it again.
+    onSuccess: (saved, { videoId }) =>
+      queryClient.setQueryData(ratingQuery(videoId).queryKey, saved),
+    onError: (_error, { videoId, title, before }) => {
+      update((old) => rated(old, videoId, before));
+      announce({
+        ok: false,
+        message: `Couldn't save your rating of “${title}”. Try again.`,
+      });
+      reload();
+    },
+  });
+
+  function rate(item: FeedItem, score: number | null, undoing = false) {
+    ratingChange.mutate({
+      videoId: item.video_id,
+      title: item.title,
+      score,
+      before: item.rating,
+    });
+    announce(
+      undoing || score === null
+        ? { ok: true, message: UNDONE_MESSAGE, focus: true }
+        : {
+            ok: true,
+            message: ratedMessage(item.title, score),
+            undo: () => rate({ ...item, rating: score }, item.rating, true),
+          },
+    );
+  }
+
+  return {
+    dismiss: (item: FeedItem, reason: string | null) =>
+      dismissal.mutate({ item, reason }),
+    toggleFeedback,
+    rate,
+  };
+}
+
+interface RatingChange {
+  videoId: string;
+  title: string;
+  /** The new rating; null takes it off. */
+  score: number | null;
+  /** The rating before, to go back to if saving fails. */
+  before: number | null;
+}
+
+/** `feed` with the rating of a video set (null clears it) wherever it is. */
+function rated(feed: Feed, videoId: string, score: number | null): Feed {
+  const items = withRating(feed.items, videoId, score);
+  return items === feed.items ? feed : { ...feed, items };
 }
 
 /**
- * One feed item as a card: its status icons and an info button (why it's
- * here, with its score) over the thumbnail, and a menu of actions beside the
- * title (see `VideoCard`).
+ * One feed item as a card: its reason, chips and quick actions (see
+ * `VideoCard`), a button to rate it once it's watched, and (in a feed that
+ * can be dismissed from) a menu to dismiss it.
  */
 function FeedCard({
   item,
   now,
-  onDismiss,
+  actions,
+  announce,
+  dismissible,
 }: {
   item: FeedItem;
   now: Date;
-  onDismiss?: (reason: string | null) => void;
+  actions: ReturnType<typeof useFeedActions>;
+  announce: (status: ActionStatus) => void;
+  dismissible: boolean;
 }) {
-  const queue = useQueueToggle(item.video_id);
+  const queue = useLater(item, announce);
 
   return (
     <VideoCard
       video={item}
       now={now}
-      faded={Boolean(item.dismissed_at)}
-      top={
-        <QueueStatus
-          message={queue.message}
-          className="mt-1 text-xs empty:hidden"
+      menu={
+        dismissible && (
+          <CardMenu
+            title={item.title}
+            onDismiss={(reason) => actions.dismiss(item, reason)}
+          />
+        )
+      }
+      rate={
+        <RateButton
+          title={item.title}
+          rating={item.rating}
+          onRate={(score) => actions.rate(item, score)}
         />
       }
-      overlay={
-        <>
-          <StatusIcons item={item} />
-          <WhyThisPopover
-            explanation={item.explanation}
-            breakdown={item.breakdown}
-          />
-        </>
+      actions={
+        <CardActions
+          title={item.title}
+          feedback={item.feedback}
+          onFeedback={(pressed) => actions.toggleFeedback(item, pressed)}
+          queue={queue}
+        />
       }
-      menu={<CardMenu item={item} queue={queue} onDismiss={onDismiss} />}
     />
   );
 }
 
 /**
- * A card's states as small icons in a dark pill at the thumbnail's top-left,
- * each named for screen readers and in a tooltip: pinned, exploring (a
- * channel you don't follow yet), watched, dismissed.
+ * A card's "more actions" menu: the ways to dismiss it, grouped as "Not for
+ * me", with or without a reason.
  */
-function StatusIcons({ item }: { item: FeedItem }) {
-  const statuses: { icon: LucideIcon; label: string }[] = [];
-  if (item.is_pinned) statuses.push({ icon: Pin, label: "Pinned" });
-  if (item.is_exploration) statuses.push({ icon: Compass, label: "Exploring" });
-  if (item.watched) statuses.push({ icon: CircleCheck, label: "Watched" });
-  if (item.dismissed_at) {
-    statuses.push({
-      icon: EyeOff,
-      label: item.dismiss_reason
-        ? `Dismissed: ${item.dismiss_reason}`
-        : "Dismissed",
-    });
-  }
-  if (statuses.length === 0) return null;
-  return (
-    <ul className="absolute top-1.5 left-1.5 flex items-center gap-1.5 rounded bg-black/70 px-1.5 py-1 text-white">
-      {statuses.map(({ icon: Icon, label }) => (
-        <li key={label} title={label}>
-          <Icon aria-hidden="true" className="size-3.5" />
-          <span className="sr-only">{label}</span>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-/** A card's "more actions" menu: queue it, and (when allowed) dismiss it. */
 function CardMenu({
-  item,
-  queue,
+  title,
   onDismiss,
 }: {
-  item: FeedItem;
-  queue: ReturnType<typeof useQueueToggle>;
-  onDismiss?: (reason: string | null) => void;
+  title: string;
+  onDismiss: (reason: string | null) => void;
 }) {
   return (
     <DropdownMenu>
@@ -409,46 +515,35 @@ function CardMenu({
           <Button
             variant="ghost"
             size="icon"
-            className="relative z-10 -mt-1 -mr-2 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/card:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100 [@media(hover:hover)]:data-popup-open:opacity-100"
+            className="relative z-10 -mt-1 -mr-2"
           />
         }
-        aria-label={`More actions for ${item.title}`}
+        aria-label={`More actions for ${title}`}
       >
         <EllipsisVertical className="size-5" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-56 py-2">
-        <DropdownMenuItem
-          disabled={!queue.ready}
-          onClick={queue.toggle}
-          className="px-3 py-2"
-        >
-          {queue.queued ? <ListMinus /> : <ListPlus />}
-          {queue.queued ? "Remove from queue" : "Add to queue"}
-        </DropdownMenuItem>
-        {onDismiss && (
-          <>
-            <DropdownMenuSeparator className="my-2" />
-            <DropdownMenuGroup>
-              <DropdownMenuLabel className="px-3">Dismiss</DropdownMenuLabel>
-              {DISMISS_REASONS.map((reason) => (
-                <DropdownMenuItem
-                  key={reason}
-                  onClick={() => onDismiss(reason)}
-                  className="px-3 py-2"
-                >
-                  <EyeOff />
-                  {reason}
-                </DropdownMenuItem>
-              ))}
-              <DropdownMenuItem
-                onClick={() => onDismiss(null)}
-                className="px-3 py-2 pl-9.5 text-muted-foreground"
-              >
-                No reason
-              </DropdownMenuItem>
-            </DropdownMenuGroup>
-          </>
-        )}
+        <DropdownMenuGroup>
+          <DropdownMenuLabel className="px-3">
+            {DISMISS_GROUP_LABEL}
+          </DropdownMenuLabel>
+          {DISMISS_REASONS.map((reason) => (
+            <DropdownMenuItem
+              key={reason}
+              onClick={() => onDismiss(reason)}
+              className="px-3 py-2"
+            >
+              <EyeOff />
+              {reason}
+            </DropdownMenuItem>
+          ))}
+          <DropdownMenuItem
+            onClick={() => onDismiss(null)}
+            className="px-3 py-2 pl-9.5 text-muted-foreground"
+          >
+            No reason
+          </DropdownMenuItem>
+        </DropdownMenuGroup>
       </DropdownMenuContent>
     </DropdownMenu>
   );

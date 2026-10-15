@@ -278,7 +278,7 @@ def test_exploration_explanations() -> None:
     )
 
     assert {slot.item.candidate.video_id: slot.explanation for slot in slots} == {
-        "a": "Exploring: new channel · related to How to sharpen a chisel (8)",
+        "a": "Exploring: new channel · related to “How to sharpen a chisel”, which you rated 8",
         "b": "Exploring: channel with 2 ratings · new from your subscriptions",
     }
 
@@ -298,6 +298,9 @@ RATED = {
     "seed": VideoRef("How to sharpen a chisel", 8),
     "near": VideoRef("Dovetails by hand", 9),
     "unrated": VideoRef("Some video"),
+    "more": VideoRef("Mortise and tenon", feedback=1),
+    "less": VideoRef("A dull saw", feedback=-1),
+    "both": VideoRef("Rated and marked", 3, feedback=1),  # the rating wins
 }
 
 
@@ -315,7 +318,7 @@ def test_explanations_name_the_largest_positive_term() -> None:
     disliked = scored("c", channel(1), 0, breakdown=similar_to("near", -0.3))
 
     assert explain(similar, videos=RATED) == (
-        "New from your subscriptions · similar to Dovetails by hand (9)"
+        "New from your subscriptions · similar to “Dovetails by hand”, which you rated 9"
     )
     assert explain(loved, videos=RATED) == "New from your subscriptions · channel you love"
     assert explain(disliked, videos=RATED) == "New from your subscriptions"
@@ -355,15 +358,18 @@ def test_explanations_for_related_videos() -> None:
     only_own_seed = related("seed", similar_to("seed", 0.4))
 
     assert explain(loved, videos=RATED) == (
-        "Related to How to sharpen a chisel (8) · channel you love"
+        "Related to “How to sharpen a chisel”, which you rated 8 · channel you love"
     )
     assert explain(similar, videos=RATED) == (
-        "Related to How to sharpen a chisel (8) · similar to Dovetails by hand (9)"
+        "Related to “How to sharpen a chisel”, which you rated 8 · "
+        "similar to “Dovetails by hand”, which you rated 9"
     )
     assert explain(own_seed, videos=RATED) == (
-        "Related to How to sharpen a chisel (8) · channel you love"
+        "Related to “How to sharpen a chisel”, which you rated 8 · channel you love"
     )
-    assert explain(only_own_seed, videos=RATED) == "Related to How to sharpen a chisel (8)"
+    assert explain(only_own_seed, videos=RATED) == (
+        "Related to “How to sharpen a chisel”, which you rated 8"
+    )
 
 
 def test_explanations_without_titles_or_scores() -> None:
@@ -374,11 +380,49 @@ def test_explanations_without_titles_or_scores() -> None:
     other = scored("d", channel(1), 0, source="saved_search")
 
     assert explain(unknown, videos=RATED) == "Related to a video you rated highly"
-    assert explain(unrated, videos=RATED) == "Related to Some video"
-    assert explain(long, videos=long_title) == f"Related to {'x' * 59}… (8)"
+    assert explain(unrated, videos=RATED) == "Related to “Some video”"
+    assert explain(long, videos=long_title) == f"Related to “{'x' * 59}…”, which you rated 8"
     assert explain(other) == "Found via saved search"
     featured = scored("e", channel(1), 0, source="channel_graph", source_detail="UC" + "a" * 22)
     assert explain(featured) == "Featured by a channel you like"
+
+
+def test_explanations_name_videos_the_user_wanted_more_of() -> None:
+    def similar(nearest: str) -> ScoredCandidate:
+        return scored("a", channel(1), 0, breakdown=similar_to(nearest, 0.4))
+
+    related = scored("r", channel(1), 0, source="related", source_detail="more")
+
+    assert explain(similar("more"), videos=RATED) == (
+        "New from your subscriptions · similar to “Mortise and tenon”, which you wanted more of"
+    )
+    assert (
+        explain(related, videos=RATED) == "Related to “Mortise and tenon”, which you wanted more of"
+    )
+    # An explicit rating wins over feedback.
+    assert explain(similar("both"), videos=RATED) == (
+        "New from your subscriptions · similar to “Rated and marked”, which you rated 3"
+    )
+    # Nothing is claimed about a video the user wanted less of; only its title is named.
+    assert explain(similar("less"), videos=RATED) == (
+        "New from your subscriptions · similar to “A dull saw”"
+    )
+
+
+def test_explanations_for_videos_without_a_title() -> None:
+    videos = {
+        "rated": VideoRef("  ", 7),
+        "more": VideoRef("", feedback=1),
+        "plain": VideoRef(""),
+    }
+
+    def related(seed: str) -> str:
+        item = scored("r", channel(1), 0, source="related", source_detail=seed)
+        return explain(item, videos=videos)
+
+    assert related("rated") == "Related to a video you rated 7"
+    assert related("more") == "Related to a video you wanted more of"
+    assert related("plain") == "Related to a video you rated highly"
 
 
 def test_explains_saved_search_candidates_by_their_query() -> None:
@@ -403,8 +447,8 @@ def test_compose_explains_with_the_given_videos() -> None:
 
     assert referenced_video_ids(items) == {"seed", "near"}
     assert {slot.item.candidate.video_id: slot.explanation for slot in slots} == {
-        "a": "Related to How to sharpen a chisel (8)",
-        "b": "New from your subscriptions · similar to Dovetails by hand (9)",
+        "a": "Related to “How to sharpen a chisel”, which you rated 8",
+        "b": "New from your subscriptions · similar to “Dovetails by hand”, which you rated 9",
         "c": "New from your subscriptions",
     }
 

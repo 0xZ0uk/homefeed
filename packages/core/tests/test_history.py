@@ -13,6 +13,7 @@ from homefeed_core.history import (
     history_summary,
     resume_position,
     search_history,
+    watched_fractions,
 )
 from homefeed_core.ratings import set_rating
 from homefeed_core.videos import store_video
@@ -271,3 +272,44 @@ def test_leaving_before_playback_keeps_the_resume_position(
         entry = get_history_entry(session, "aaaaaaaaaaa")
     assert entry is not None
     assert entry.resume_position is None
+
+
+def test_watched_fractions_say_how_far_each_video_got(sessions: sessionmaker[Session]) -> None:
+    record(sessions, "aaaaaaaaaaa", ("play", 0), ("pause", 150), minute=1)  # a quarter
+    record(sessions, "bbbbbbbbbbb", ("play", 0), ("ended", 600), minute=2)  # to the end
+    record(sessions, "ccccccccccc", ("play", 0), ("close", 595), minute=3)  # almost
+    record(sessions, "ddddddddddd", ("play", 0), ("close", 3), minute=4)  # barely started
+    record(sessions, "eeeeeeeeeee", ("close", 0), minute=5)  # opened, never played
+    record(sessions, "fffffffffff", ("play", 0), ("ended", 600), minute=6)
+    record(sessions, "fffffffffff", ("play", 0), ("close", 120), minute=7)  # then again, a fifth
+    record(sessions, "ggggggggggg", ("play", 0), ("close", 300), minute=8, duration=None)
+
+    with sessions() as session:
+        every = ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc", "ddddddddddd", "eeeeeeeeeee"]
+        fractions = watched_fractions(session, [*every, "fffffffffff", "ggggggggggg", "unknown"])
+
+    assert fractions == {
+        "aaaaaaaaaaa": 0.25,
+        "bbbbbbbbbbb": 1.0,
+        "ccccccccccc": 1.0,
+        "fffffffffff": 0.2,  # the position of the latest visit, as the History page says
+    }
+
+
+def test_watched_fractions_only_cover_the_videos_asked_for(
+    sessions: sessionmaker[Session],
+) -> None:
+    record(sessions, "aaaaaaaaaaa", ("play", 0), ("pause", 300), minute=1)
+    record(sessions, "bbbbbbbbbbb", ("play", 0), ("pause", 60), minute=2)
+
+    with sessions() as session:
+        assert watched_fractions(session, ["bbbbbbbbbbb"]) == {"bbbbbbbbbbb": 0.1}
+        assert watched_fractions(session, []) == {}
+
+
+def test_watched_fractions_use_the_stored_duration(sessions: sessionmaker[Session]) -> None:
+    store(sessions, "aaaaaaaaaaa", "Long one", duration=1200)
+    record(sessions, "aaaaaaaaaaa", ("play", 0), ("pause", 300), duration=600.0)
+
+    with sessions() as session:
+        assert watched_fractions(session, ["aaaaaaaaaaa"]) == {"aaaaaaaaaaa": 0.25}

@@ -34,6 +34,7 @@ from homefeed_core import (
     exporter,
     external_sources,
     extractor_status,
+    feedback,
     feeds,
     history,
     importer,
@@ -1258,6 +1259,23 @@ class ScoreBreakdownOut(BaseModel):
     )
 
 
+class ItemTagOut(BaseModel):
+    slug: str = Field(
+        description="The tag's unique key, e.g. `dovetail-joints`; its page is `/tags/{slug}`"
+    )
+    label: str = Field(description="How the tag is shown, e.g. `dovetail joints`")
+
+
+class ItemLLMOut(BaseModel):
+    """The LLM tagger's scores for a video, each from 0 to 1."""
+
+    depth: float = Field(ge=0, le=1, description="0 is superficial, 1 is in-depth")
+    clickbait: float = Field(
+        ge=0, le=1, description="0 means the title describes it plainly, 1 is pure bait"
+    )
+    rage_bait: float = Field(ge=0, le=1, description="0 is calm, 1 is made to provoke outrage")
+
+
 class FeedItemOut(BaseModel):
     id: int
     position: int = Field(description="0-based position in the feed")
@@ -1283,6 +1301,23 @@ class FeedItemOut(BaseModel):
     dismissed_at: str | None
     dismiss_reason: str | None
     watched: bool = Field(description="Whether the video has been played here or rated")
+    rating: int | None = Field(description="The video's rating, 1 to 10, if I rated it")
+    watched_fraction: float | None = Field(
+        description="How far through the video I got, 0 to 1 (as the History page's "
+        '"Stopped at"; 1 once played to the end); null when never played here or unknown'
+    )
+    feedback: int | None = Field(
+        description='1 if I marked the video "more like this", -1 for "less like this"; '
+        "null for neither"
+    )
+    channel_subscribed: bool = Field(
+        description="Whether the channel is one I subscribe to; false for videos from "
+        "channels that are new to me"
+    )
+    tags: list[ItemTagOut] = Field(
+        description="Up to 3 of the video's topic tags, most confident first"
+    )
+    llm: ItemLLMOut | None = Field(description="The LLM tagger's scores; null until tagged")
 
 
 class FeedOut(BaseModel):
@@ -1312,7 +1347,9 @@ def _feed_out(feed: feeds.Feed) -> FeedOut:
 
 
 def _feed_item_out(item: feeds.FeedItem) -> FeedItemOut:
-    return FeedItemOut.model_validate({**vars(item), "breakdown": item.breakdown.to_dict()})
+    return FeedItemOut.model_validate(
+        {**vars(item), "breakdown": item.breakdown.to_dict()}, from_attributes=True
+    )
 
 
 FEED_NOT_FOUND: dict[int | str, dict[str, Any]] = {
@@ -1374,7 +1411,7 @@ def dismiss_feed_item(
 
     The video is left out of every feed built afterwards and counts as a weak negative
     signal. Dismissing again keeps the first `dismissed_at`; a new reason replaces the
-    old one.
+    old one. `DELETE /feed-items/{item_id}/dismiss` takes it back.
     """
     try:
         item = feeds.dismiss_feed_item(session, item_id, body.reason if body else None)
@@ -1383,6 +1420,63 @@ def dismiss_feed_item(
     if item is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Feed item not found")
     return _feed_item_out(item)
+
+
+@app.delete("/feed-items/{item_id}/dismiss", tags=["feed"], responses=FEED_ITEM_NOT_FOUND)
+def undismiss_feed_item(item_id: FeedItemId, session: SessionDep) -> FeedItemOut:
+    """Take a dismissal back: the item has no `dismissed_at` or reason again, and its
+    video is no longer left out of feeds built afterwards because of it. Undismissing an
+    item that isn't dismissed changes nothing."""
+    item = feeds.undismiss_feed_item(session, item_id)
+    if item is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Feed item not found")
+    return _feed_item_out(item)
+
+
+class FeedbackInput(BaseModel):
+    signal: Literal[1, -1] = Field(description='1 for "more like this", -1 for "less like this"')
+
+    @field_validator("signal", mode="before")
+    @classmethod
+    def _not_a_bool(cls, signal: object) -> object:
+        if isinstance(signal, bool):
+            raise ValueError("Signal must be 1 or -1, not a boolean")
+        return signal
+
+
+@app.put(
+    "/videos/{video_id}/feedback",
+    tags=["feed"],
+    responses={404: {"model": ErrorDetail, "description": "The video isn't stored"}},
+)
+def set_video_feedback(
+    video_id: VideoId, body: FeedbackInput, session: SessionDep
+) -> feedback.Feedback:
+    """Mark a video "more like this" (1) or "less like this" (-1), replacing any earlier
+    feedback on it.
+
+    Feedback is a quick steer, not a rating: it isn't counted as one for the model, the
+    insights or training. Until the video is rated it makes candidates similar to it rank
+    higher (more) or lower (less), as a top-tier or bottom-tier rating would; a rating
+    always wins over it. The video must be stored (feed and Discovery videos are).
+    """
+    given = feedback.set_feedback(session, video_id, body.signal)
+    if given is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Video not found")
+    return given
+
+
+@app.delete(
+    "/videos/{video_id}/feedback",
+    tags=["feed"],
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={404: {"model": ErrorDetail, "description": "The video has no feedback"}},
+)
+def clear_video_feedback(video_id: VideoId, session: SessionDep) -> Response:
+    """Take the feedback off a video."""
+    if not feedback.clear_feedback(session, video_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Feedback not found")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 STORED_FEED_NOT_FOUND: dict[int | str, dict[str, Any]] = {
@@ -2048,6 +2142,18 @@ class DiscoveryItemOut(BaseModel):
     score: float
     breakdown: ScoreBreakdownOut
     explanation: str
+    channel_subscribed: bool = Field(
+        description="Whether the channel is one I subscribe to; always false here, as "
+        "Discovery leaves those out"
+    )
+    feedback: int | None = Field(
+        description='1 if I marked the video "more like this", -1 for "less like this"; '
+        "null for neither"
+    )
+    tags: list[ItemTagOut] = Field(
+        description="Up to 3 of the video's topic tags, most confident first"
+    )
+    llm: ItemLLMOut | None = Field(description="The LLM tagger's scores; null until tagged")
 
 
 @app.get("/discover/videos", tags=["discovery"])
@@ -2063,7 +2169,9 @@ def get_discovery_videos(
     each request, not stored.
     """
     return [
-        DiscoveryItemOut.model_validate({**vars(item), "breakdown": item.breakdown.to_dict()})
+        DiscoveryItemOut.model_validate(
+            {**vars(item), "breakdown": item.breakdown.to_dict()}, from_attributes=True
+        )
         for item in feeds.discover(session, size=limit)
     ]
 

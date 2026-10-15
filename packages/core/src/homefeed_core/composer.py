@@ -19,10 +19,11 @@ Equal scores are common in a rules-only feed (every video of a channel shares it
 channel score), so ties go to the more recently published video, then to `rng`.
 
 Every slot gets a one-line explanation (`explain`): where the item came from, then the
-largest positive term of its score breakdown, e.g. "Related to X (8) · channel you
-love". Explanations name rated videos (the seed of a related video, the nearest
-top-tier video of a similar one), so `compose` takes their titles and scores as
-`videos`; `referenced_video_ids` says which ones to look up.
+largest positive term of its score breakdown, e.g. "Related to “X”, which you rated 8 ·
+channel you love". Explanations name videos the user rated or asked for more of (the
+seed of a related video, the nearest top-tier video of a similar one), so `compose`
+takes their titles, scores and feedback as `videos`; `referenced_video_ids` says which
+ones to look up.
 """
 
 import random
@@ -33,6 +34,7 @@ from types import MappingProxyType
 
 from homefeed_core.candidates import CHANNEL_GRAPH, RELATED, SAVED_SEARCH, SUBSCRIPTION, TAG
 from homefeed_core.external_sources import EXTERNAL
+from homefeed_core.feedback import MORE
 from homefeed_core.ranker import ChannelCuration, Curation, ScoredCandidate
 from homefeed_core.scores import value_score
 
@@ -54,10 +56,12 @@ TITLE_MAX_LENGTH = 60
 
 @dataclass(frozen=True)
 class VideoRef:
-    """A video an explanation names: its title and, if rated, its score."""
+    """A video an explanation names: its title and, if rated, its score or, if not, the
+    feedback it got (an explicit rating wins over feedback, as in the ranker)."""
 
     title: str
     score: int | None = None
+    feedback: int | None = None  # 1: more like this, -1: less like this
 
 
 # Video refs by video id.
@@ -234,9 +238,10 @@ def explain(
     videos: VideoRefs = NO_VIDEO_REFS,
 ) -> str:
     """One line on why the item is in the feed: its source, then the largest positive
-    term of its score breakdown (if any), e.g. "Related to X (8) · channel you love".
-    An exploration item (`exploration` holds its channel's rating counts) says so
-    first, e.g. "Exploring: new channel · related to X (8)".
+    term of its score breakdown (if any), e.g. "Related to “X”, which you rated 8 ·
+    channel you love". An exploration item (`exploration` holds its channel's rating
+    counts) says so first, e.g. "Exploring: new channel · related to “X”, which you rated
+    8".
 
     A term that would only repeat the source (similarity to the very video a related
     video came from) gives way to the next largest one."""
@@ -326,16 +331,24 @@ def _similarity_phrase(
 
 
 def _describe_video(ref: VideoRef | None) -> str:
-    """ "Title (8)", or a stand-in for an unknown title or score."""
+    """ "“Title”, which you rated 8" (a whole score) or, for a video that got "more like
+    this" and no rating, "“Title”, which you wanted more of". A video that is neither is
+    just its quoted title. Stand-ins cover an unknown title or video."""
     if ref is None:
         return "a video you rated highly"
-    rated = ref.score is not None
     title = ref.title.strip()
     if len(title) > TITLE_MAX_LENGTH:
         title = title[: TITLE_MAX_LENGTH - 1].rstrip() + "…"
+    note: str | None  # what follows the quoted title
+    if ref.score is not None:
+        note, stand_in = f"which you rated {ref.score}", f"a video you rated {ref.score}"
+    elif ref.feedback == MORE:
+        note, stand_in = "which you wanted more of", "a video you wanted more of"
+    else:
+        note, stand_in = None, "a video you rated highly"
     if not title:
-        return f"a video you rated {ref.score}" if rated else "a video you rated highly"
-    return f"{title} ({ref.score})" if rated else title
+        return stand_in
+    return f"“{title}”, {note}" if note else f"“{title}”"
 
 
 def _order(scored: Sequence[ScoredCandidate], rng: random.Random) -> list[ScoredCandidate]:
