@@ -26,7 +26,8 @@ export const TASTE_DAYS = 30;
 
 /**
  * A topic on at least this share of the picks takes more than its share: of
- * 40 picks, 16 or more carry it.
+ * 40 picks, 16 or more carry it. The share is compared as the whole percent
+ * the page shows, so a topic shown at "40% of your picks" is always flagged.
  */
 export const DOMINANT_SHARE = 0.4;
 
@@ -107,7 +108,7 @@ export function imbalanceOf(
 ): Imbalance | null {
   if (tag.weight < 0 || totalPicks < MIN_PICKS_FOR_BALANCE) return null;
   const share = shareOfPicks(tag.picks, totalPicks);
-  if (share >= DOMINANT_SHARE) {
+  if (Math.round(share * 100) >= DOMINANT_SHARE * 100) {
     return { kind: "dominant", share, picks: tag.picks };
   }
   if (tag.picks <= RARE_MAX_PICKS) return { kind: "rare", picks: tag.picks };

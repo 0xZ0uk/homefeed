@@ -132,6 +132,12 @@ describe("imbalanceOf", () => {
     expect(imbalanceOf({ weight: 0.5, picks: 15 }, 40)).toBeNull();
   });
 
+  it("goes by the whole percent the page shows", () => {
+    // 21 of 53 is 39.6%, shown as 40%: so it is flagged. 20 of 53 shows 38%.
+    expect(imbalanceOf({ weight: 0.5, picks: 21 }, 53)?.kind).toBe("dominant");
+    expect(imbalanceOf({ weight: 0.5, picks: 20 }, 53)).toBeNull();
+  });
+
   it("flags a followed topic with one pick or none as rare", () => {
     expect(imbalanceOf({ weight: 0.5, picks: 1 }, 40)).toEqual({
       kind: "rare",
