@@ -44,7 +44,7 @@ export function WhyThisPopover({
       <PopoverContent
         side="bottom"
         align="start"
-        className="w-80 max-w-[calc(100vw-2rem)] gap-3 p-3 motion-reduce:animate-none"
+        className="w-80 max-w-[calc(100vw-2rem)] gap-3 p-3 motion-reduce:data-open:animate-none motion-reduce:data-closed:animate-none"
       >
         {/* An h3 like the card titles, so the breakdown's h4 follows it in order. */}
         <PopoverTitle render={<h3 />} className="text-sm font-semibold">

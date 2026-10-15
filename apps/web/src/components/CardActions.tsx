@@ -246,7 +246,7 @@ export function RateButton({
       <PopoverContent
         side="top"
         align="start"
-        className="w-80 max-w-[calc(100vw-2rem)] gap-0 p-3 motion-reduce:animate-none"
+        className="w-80 max-w-[calc(100vw-2rem)] gap-0 p-3 motion-reduce:data-open:animate-none motion-reduce:data-closed:animate-none"
       >
         <PopoverTitle className="text-sm font-semibold">
           How was it?
