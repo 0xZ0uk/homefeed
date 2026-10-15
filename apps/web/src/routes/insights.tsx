@@ -100,7 +100,7 @@ function Insights() {
     <AppShell className="flex max-w-5xl flex-col gap-10">
       <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-4">
         <div className="flex max-w-prose flex-col gap-1">
-          <h2 className="text-xl font-semibold">Insights</h2>
+          <h1 className="text-xl font-semibold">Insights</h1>
           <p className="text-pretty text-muted-foreground">
             Is the feed working? The measure is the good rate: the share of
             rated videos scored {data.good_threshold} or higher. Last {weeks}{" "}
@@ -154,12 +154,12 @@ function Insights() {
 
       {thisWeek && (
         <section aria-labelledby="this-week-heading">
-          <h3 id="this-week-heading" className="text-lg font-semibold">
+          <h2 id="this-week-heading" className="text-lg font-semibold">
             This week{" "}
             <span className="font-normal text-muted-foreground">
               (from {formatWeek(thisWeek.week_start)})
             </span>
-          </h3>
+          </h2>
           <div className="mt-3 grid gap-3 sm:grid-cols-3">
             <StatCard
               label="Good rate"
@@ -271,7 +271,7 @@ function Panel({
         )}
       >
         <div className="flex min-w-0 flex-col gap-1">
-          <CardTitle render={<h3 id={id} />} className="text-lg">
+          <CardTitle render={<h2 id={id} />} className="text-lg">
             {title}
           </CardTitle>
           {description && (
@@ -609,7 +609,7 @@ function WeekTable({
   return (
     <Card>
       <CardHeader className="flex-row items-center justify-between gap-2">
-        <CardTitle render={<h3 id={headingId} />} className="text-lg">
+        <CardTitle render={<h2 id={headingId} />} className="text-lg">
           Week by week
         </CardTitle>
         <Button

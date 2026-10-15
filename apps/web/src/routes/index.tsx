@@ -37,9 +37,11 @@ function Home() {
       actions={
         feed && (
           <div className="mr-1 flex items-center gap-3">
+            {/* On one line, and only where the masthead has room for it beside
+                the queue and account buttons. */}
             <time
               dateTime={feed.date}
-              className="hidden text-sm text-muted-foreground md:block"
+              className="hidden text-sm whitespace-nowrap text-muted-foreground 2xl:block"
             >
               {formatFeedDate(feed.date)}
             </time>
@@ -48,12 +50,15 @@ function Home() {
         )
       }
     >
-      <DiscoveryCarousel />
-      <h2 className="sr-only">
+      <h1 className="sr-only">
         Today{feed && `, ${formatFeedDate(feed.date)}`}
-      </h2>
+      </h1>
+      <DiscoveryCarousel />
       {feed ? (
-        <FeedList feed={feed} dismissible />
+        <>
+          <h2 className="sr-only">Your feed</h2>
+          <FeedList feed={feed} dismissible />
+        </>
       ) : (
         <div className="mx-auto my-16 flex max-w-md flex-col items-center gap-3 text-center">
           <p className="text-lg font-medium">There's no feed for today yet.</p>
