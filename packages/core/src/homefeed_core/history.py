@@ -12,14 +12,18 @@ the start (under `RESUME_MIN_SECONDS`). Then the video starts from the beginning
 ended before playback got anywhere (e.g. leaving before the player loaded), and shouldn't
 lose the earlier position.
 
+`watched_fractions` turns the same data into how far through a video the user got, for
+the progress bar on a feed card.
+
 Search matches every word of the query, case-insensitively, against the video title and
 the channel title. Filtering happens in Python (`str.casefold`) rather than SQLite's
 `LIKE`, which only folds ASCII case; one person's history is small enough for that.
 """
 
+from collections.abc import Collection
 from dataclasses import dataclass
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
 # Resuming within this many seconds of the start isn't worth it: start over.
@@ -88,12 +92,14 @@ _QUERY = """
 """
 
 
-def _entries(session: Session, video_id: str | None = None) -> list[HistoryEntry]:
-    where = "" if video_id is None else "WHERE video_id = :video_id"
-    rows = session.execute(
-        text(_QUERY.format(where=where)),
-        {"video_id": video_id, "min_seconds": RESUME_MIN_SECONDS},
-    )
+def _entries(session: Session, video_ids: Collection[str] | None = None) -> list[HistoryEntry]:
+    """The history entries of `video_ids` (all of them when None), newest first."""
+    statement = text(_QUERY.format(where="" if video_ids is None else "WHERE video_id IN :ids"))
+    params: dict[str, object] = {"min_seconds": RESUME_MIN_SECONDS}
+    if video_ids is not None:
+        statement = statement.bindparams(bindparam("ids", expanding=True))
+        params["ids"] = list(video_ids)
+    rows = session.execute(statement, params)
     entries = []
     for (
         vid,
@@ -154,5 +160,27 @@ def search_history(
 
 def get_history_entry(session: Session, video_id: str) -> HistoryEntry | None:
     """`video_id`'s history entry (with its resume position), or None if never played."""
-    entries = _entries(session, video_id)
+    entries = _entries(session, [video_id])
     return entries[0] if entries else None
+
+
+def progress_fraction(entry: HistoryEntry) -> float | None:
+    """How far through the video the user got, 0 to 1, or None when it can't be told.
+
+    That is the resume position over the duration (what the History page shows as
+    "Stopped at 8:07 of 48:45"); 1 for a video with nothing to resume because it was
+    played to the end (an `ended` event, or leaving within `RESUME_END_MARGIN` seconds of
+    the duration). None for one left before it got anywhere, or of unknown length."""
+    if entry.resume_position is not None:
+        return min(1.0, entry.resume_position / entry.duration) if entry.duration else None
+    near_end = entry.duration is not None and entry.position >= entry.duration - RESUME_END_MARGIN
+    return 1.0 if entry.finished or near_end else None
+
+
+def watched_fractions(session: Session, video_ids: Collection[str]) -> dict[str, float]:
+    """`progress_fraction` of each of `video_ids` the user has played and that has one;
+    the others are left out."""
+    if not video_ids:
+        return {}
+    fractions = {entry.video_id: progress_fraction(entry) for entry in _entries(session, video_ids)}
+    return {video_id: fraction for video_id, fraction in fractions.items() if fraction is not None}

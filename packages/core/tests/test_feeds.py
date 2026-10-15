@@ -14,13 +14,15 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from homefeed_core import feeds
 from homefeed_core.candidates import CHANNEL_GRAPH, RELATED, SUBSCRIPTION, TAG, record
-from homefeed_core.composer import ChannelRatings
+from homefeed_core.composer import ChannelRatings, VideoRef
 from homefeed_core.config import Settings
 from homefeed_core.curation import add_keyword_mute, subscribe_tag
 from homefeed_core.db import open_database
 from homefeed_core.embeddings import EMBEDDING_DIMENSIONS, StubEmbeddingProvider, store_embedding
 from homefeed_core.enricher import Enricher, enrich_candidates, get_features
+from homefeed_core.feedback import LESS, MORE, set_feedback
 from homefeed_core.gateway.fake import FakeGateway, make_channel, make_video
+from homefeed_core.llm_tags import TAG_PROMPT_VERSION, LLMTags, store_tags
 from homefeed_core.model_features import FEATURE_NAMES
 from homefeed_core.ranker import SIMILARITY_WEIGHT
 from homefeed_core.ranking_models import RidgeModel, activate, record_version, save_model
@@ -760,11 +762,355 @@ def test_explanations_name_the_nearest_top_tier_video(sessions: sessionmaker[Ses
     feed = build(sessions)
 
     assert [item.explanation for item in feed.items] == [
-        "New from your subscriptions · similar to Video 40 (8)"
+        "New from your subscriptions · similar to “Video 40”, which you rated 8"
     ]
     with sessions.begin() as session:
         stored = session.execute(text("SELECT explanation FROM feed_items")).scalar_one()
     assert stored == feed.items[0].explanation
+
+
+def shaped_by_marks(session: Session, loved: str, hated: str) -> None:
+    """Two old videos with opposite embeddings, then candidates like one or the other,
+    like `test_similarity_to_rated_tiers_shapes_ranking` (the caller rates or marks the
+    old ones)."""
+    session.execute(text("DELETE FROM candidates"))
+    add_videos(session, PLAIN, range(40, 42), seen=NOW - timedelta(days=60))  # old
+    store_embedding(session, loved, unit(0))
+    store_embedding(session, hated, unit(1))
+    add_videos(session, LOVED, range(42, 44))
+    store_embedding(session, vid(LOVED, 42), unit(0))  # like the loved one
+    store_embedding(session, vid(LOVED, 43), unit(1))  # like the hated one
+
+
+def test_feedback_shapes_ranking_like_a_top_and_bottom_tier_rating(
+    sessions: sessionmaker[Session],
+) -> None:
+    loved, hated = vid(PLAIN, 40), vid(PLAIN, 41)
+    with sessions.begin() as session:
+        shaped_by_marks(session, loved, hated)
+        set_feedback(session, loved, MORE)
+        set_feedback(session, hated, LESS)
+
+    feed = build(sessions)
+
+    assert [item.video_id for item in feed.items] == [vid(LOVED, 42), vid(LOVED, 43)]
+    first, last = feed.items
+    assert first.breakdown.similarity == pytest.approx(SIMILARITY_WEIGHT)
+    assert last.breakdown.similarity == pytest.approx(-SIMILARITY_WEIGHT)
+    assert first.breakdown.similarity_features is not None
+    assert first.breakdown.similarity_features.top_tier is not None
+    assert first.breakdown.similarity_features.top_tier.nearest_video_id == loved
+    assert first.breakdown.similarity_features.bottom_tier is not None
+    assert first.breakdown.similarity_features.bottom_tier.nearest_video_id == hated
+
+
+def test_explanations_name_the_nearest_video_the_user_wanted_more_of(
+    sessions: sessionmaker[Session],
+) -> None:
+    liked = vid(PLAIN, 40)
+    with sessions.begin() as session:
+        session.execute(text("DELETE FROM candidates"))
+        add_videos(session, PLAIN, range(40, 41), seen=NOW - timedelta(days=60))  # old
+        set_feedback(session, liked, MORE)
+        store_embedding(session, liked, unit(0))
+        add_videos(session, PLAIN, range(41, 42))
+        store_embedding(session, vid(PLAIN, 41), unit(0))
+
+    feed = build(sessions)
+
+    assert [item.explanation for item in feed.items] == [
+        "New from your subscriptions · similar to “Video 40”, which you wanted more of"
+    ]
+    # An explicit rating changes how it is named.
+    with sessions.begin() as session:
+        set_rating(session, liked, 9)
+    assert [item.explanation for item in build(sessions).items] == [
+        "New from your subscriptions · similar to “Video 40”, which you rated 9"
+    ]
+
+
+def test_feedback_is_not_a_rating(sessions: sessionmaker[Session]) -> None:
+    with sessions.begin() as session:
+        shaped_by_marks(session, vid(PLAIN, 40), vid(PLAIN, 41))
+        set_feedback(session, vid(PLAIN, 40), MORE)
+        set_feedback(session, vid(PLAIN, 41), LESS)
+
+        history = feeds.load_history(session)
+        assert history.n_ratings == 0
+        assert history.channel_ratings == {}
+        assert feeds.load_channel_ratings(session) == {}
+        # Marking a video is no reason to treat it as watched, either.
+        assert not history.watched
+
+    assert not any(item.watched for item in build(sessions).items)
+
+
+def test_an_explicit_rating_wins_over_feedback(sessions: sessionmaker[Session]) -> None:
+    more_but_bad, less_but_good, more_but_meh, plain_more, plain_less = (
+        vid(PLAIN, n) for n in range(40, 45)
+    )
+    with sessions.begin() as session:
+        add_videos(session, PLAIN, range(40, 45))
+        for n, video_id in enumerate([more_but_bad, less_but_good, more_but_meh, plain_more]):
+            store_embedding(session, video_id, unit(n))
+        store_embedding(session, plain_less, unit(4))
+        set_rating(session, more_but_bad, 2)
+        set_rating(session, less_but_good, 9)
+        set_rating(session, more_but_meh, 5)  # neither tier
+        for video_id, signal in [
+            (more_but_bad, MORE),
+            (less_but_good, LESS),
+            (more_but_meh, MORE),
+            (plain_more, MORE),
+            (plain_less, LESS),
+        ]:
+            set_feedback(session, video_id, signal)
+
+        tiers = feeds.load_rated_tiers(session)
+
+    assert set(tiers.top) == {less_but_good, plain_more}
+    assert set(tiers.bottom) == {more_but_bad, plain_less}
+
+
+def test_feedback_without_an_embedding_is_left_out_of_the_tiers(
+    sessions: sessionmaker[Session],
+) -> None:
+    with sessions.begin() as session:
+        set_feedback(session, vid(PLAIN, 0), MORE)
+        set_feedback(session, vid(PLAIN, 1), LESS)
+        store_embedding(session, vid(PLAIN, 1), unit(1))
+
+        tiers = feeds.load_rated_tiers(session)
+
+    assert (set(tiers.top), set(tiers.bottom)) == (set(), {vid(PLAIN, 1)})
+
+
+def test_video_refs_carry_ratings_and_feedback(sessions: sessionmaker[Session]) -> None:
+    rated, more, less, plain = (vid(PLAIN, n) for n in range(4))
+    with sessions.begin() as session:
+        set_rating(session, rated, 8)
+        set_feedback(session, rated, LESS)
+        set_feedback(session, more, MORE)
+        set_feedback(session, less, LESS)
+
+        refs = feeds.load_video_refs(session, [rated, more, less, plain, "missing"])
+
+    assert refs == {
+        rated: VideoRef("Video 0", 8, feedback=-1),
+        more: VideoRef("Video 1", feedback=1),
+        less: VideoRef("Video 2", feedback=-1),
+        plain: VideoRef("Video 3"),
+    }
+
+
+# What a card shows
+
+
+def item_for(feed: feeds.Feed, video_id: str) -> feeds.FeedItem:
+    [item] = [item for item in feed.items if item.video_id == video_id]
+    return item
+
+
+def test_items_say_whether_their_channel_is_subscribed(sessions: sessionmaker[Session]) -> None:
+    with sessions.begin() as session:
+        add_outside_videos(session)
+
+    feed = build(sessions, feed_date=TODAY)
+
+    outside = [item for item in feed.items if item.channel_id in OUTSIDE]
+    subscribed = [item for item in feed.items if item.channel_id not in OUTSIDE]
+    assert outside and subscribed
+    assert not any(item.channel_subscribed for item in outside)
+    assert all(item.channel_subscribed for item in subscribed)
+
+
+def test_items_start_with_nothing_to_show_but_the_basics(sessions: sessionmaker[Session]) -> None:
+    [*_, item] = build(sessions).items
+
+    assert (item.rating, item.feedback, item.watched_fraction) == (None, None, None)
+    assert (item.tags, item.llm) == ((), None)
+
+
+def test_items_carry_rating_feedback_progress_tags_and_llm_scores(
+    sessions: sessionmaker[Session],
+) -> None:
+    feed = build(sessions)
+    target, other = feed.items[2].video_id, feed.items[3].video_id
+    with sessions.begin() as session:
+        set_rating(session, target, 7)
+        set_feedback(session, target, MORE)
+        record_watch_event(session, target, "play", 0.0, 600.0)
+        record_watch_event(session, target, "pause", 150.0, 600.0)
+        set_llm_tags(
+            session,
+            target,
+            [
+                ProposedTag("Woodworking", 0.9),
+                ProposedTag("Hand tools", 0.5),
+                ProposedTag("Chisels", 0.7),
+                ProposedTag("Sharpening", 0.3),
+            ],
+            prompt_version=TAG_PROMPT_VERSION,
+        )
+        store_tags(session, target, LLMTags("hobbies", 0.8, 0.1, 0.2), model="stub")
+
+    with sessions() as session:
+        reread = feeds.get_feed(session, feed.date)
+        by_id = feeds.get_feed_item(session, feed.items[2].id)
+    assert reread is not None
+
+    item = item_for(reread, target)
+    assert by_id == item
+    assert item.watched and item.rating == 7 and item.feedback == 1
+    assert item.watched_fraction == pytest.approx(0.25)
+    # The three most confident tags, best first.
+    assert [(tag.slug, tag.label) for tag in item.tags] == [
+        ("woodworking", "Woodworking"),
+        ("chisels", "Chisels"),
+        ("hand-tools", "Hand tools"),
+    ]
+    assert item.llm == LLMTags("hobbies", 0.8, 0.1, 0.2)
+    # Another item of the same feed is untouched.
+    untouched = item_for(reread, other)
+    assert (untouched.rating, untouched.feedback, untouched.watched_fraction) == (None,) * 3
+    assert (untouched.tags, untouched.llm) == ((), None)
+
+
+def test_items_show_the_latest_llm_scores_and_leave_out_removed_tags(
+    sessions: sessionmaker[Session],
+) -> None:
+    feed = build(sessions)
+    video_id = feed.items[0].video_id
+    with sessions.begin() as session:
+        store_tags(
+            session, video_id, LLMTags("hobbies", 0.1, 0.9, 0.0), model="stub", prompt_version=1
+        )
+        store_tags(session, video_id, LLMTags("hobbies", 0.7, 0.2, 0.0), model="stub")
+        set_llm_tags(
+            session,
+            video_id,
+            [ProposedTag("Woodworking", 0.9), ProposedTag("Lathes", 0.8)],
+            prompt_version=TAG_PROMPT_VERSION,
+        )
+        remove_video_tag(session, video_id, "woodworking")
+
+    with sessions() as session:
+        reread = feeds.get_feed(session, feed.date)
+    assert reread is not None
+
+    item = item_for(reread, video_id)
+    assert item.llm == LLMTags("hobbies", 0.7, 0.2, 0.0)
+    assert [tag.slug for tag in item.tags] == ["lathes"]
+
+
+def test_items_report_how_far_through_the_video_the_user_got(
+    sessions: sessionmaker[Session],
+) -> None:
+    feed = build(sessions)
+    halfway, finished, barely, unplayed = (item.video_id for item in feed.items[:4])
+    with sessions.begin() as session:
+        record_watch_event(session, halfway, "play", 0.0, 600.0)
+        record_watch_event(session, halfway, "close", 300.0, 600.0)
+        record_watch_event(session, finished, "play", 0.0, 600.0)
+        record_watch_event(session, finished, "ended", 600.0, 600.0)
+        record_watch_event(session, barely, "play", 0.0, 600.0)
+        record_watch_event(session, barely, "close", 2.0, 600.0)
+        set_rating(session, unplayed, 6)  # rated, never played here
+
+    with sessions() as session:
+        reread = feeds.get_feed(session, feed.date)
+    assert reread is not None
+
+    fractions = {item.video_id: item.watched_fraction for item in reread.items[:4]}
+    assert fractions == {halfway: 0.5, finished: 1.0, barely: None, unplayed: None}
+    assert [item.watched for item in reread.items[:4]] == [True] * 4
+
+
+# Undismissing
+
+
+def test_undismissing_an_item_restores_it(sessions: sessionmaker[Session]) -> None:
+    item = build(sessions).items[2]
+    with sessions.begin() as session:
+        feeds.dismiss_feed_item(session, item.id, "Clickbait", now=NOW)
+
+    with sessions.begin() as session:
+        restored = feeds.undismiss_feed_item(session, item.id)
+
+    assert restored == item
+    assert restored is not None
+    assert (restored.dismissed_at, restored.dismiss_reason) == (None, None)
+    with sessions() as session:
+        assert feeds.get_feed_item(session, item.id) == item
+
+
+def test_undismissing_an_item_that_is_not_dismissed_changes_nothing(
+    sessions: sessionmaker[Session],
+) -> None:
+    item = build(sessions).items[0]
+
+    with sessions.begin() as session:
+        assert feeds.undismiss_feed_item(session, item.id) == item
+
+
+def test_undismissing_a_missing_item_returns_none(sessions: sessionmaker[Session]) -> None:
+    with sessions.begin() as session:
+        assert feeds.undismiss_feed_item(session, 12345) is None
+
+
+def test_an_undismissed_video_is_in_later_feeds_again(sessions: sessionmaker[Session]) -> None:
+    first = build(sessions)
+    video_id = first.items[2].video_id
+    with sessions.begin() as session:
+        feeds.dismiss_feed_item(session, first.items[2].id)
+    assert video_id not in {item.video_id for item in build(sessions).items}
+
+    with sessions.begin() as session:
+        feeds.undismiss_feed_item(session, first.items[2].id)
+
+    assert video_id in {item.video_id for item in build(sessions).items}
+
+
+def test_a_video_dismissed_in_another_feed_stays_out_after_undismissing_one_item(
+    sessions: sessionmaker[Session],
+) -> None:
+    first, second = build(sessions), build(sessions)  # two feeds of the day, same picks
+    video_id = first.items[2].video_id
+    with sessions.begin() as session:
+        feeds.dismiss_feed_item(session, first.items[2].id)
+        feeds.dismiss_feed_item(session, item_for(second, video_id).id)
+        feeds.undismiss_feed_item(session, item_for(second, video_id).id)
+
+    assert video_id not in {item.video_id for item in build(sessions).items}
+
+
+# Discovery items
+
+
+def test_discovery_items_carry_feedback_tags_and_llm_scores(
+    sessions: sessionmaker[Session],
+) -> None:
+    with sessions.begin() as session:
+        add_outside_videos(session)
+    [target, *_] = discover(sessions)
+    with sessions.begin() as session:
+        set_feedback(session, target.video_id, LESS)
+        set_llm_tags(
+            session, target.video_id, [ProposedTag("Birds", 0.9)], prompt_version=TAG_PROMPT_VERSION
+        )
+        store_tags(session, target.video_id, LLMTags("nature", 0.4, 0.8, 0.1), model="stub")
+
+    items = {item.video_id: item for item in discover(sessions)}
+
+    marked = items[target.video_id]
+    assert marked.feedback == -1
+    assert [tag.slug for tag in marked.tags] == ["birds"]
+    assert marked.llm == LLMTags("nature", 0.4, 0.8, 0.1)
+    assert not any(item.channel_subscribed for item in items.values())
+    others = [item for video_id, item in items.items() if video_id != target.video_id]
+    assert others and all(
+        (item.feedback, item.tags, item.llm) == (None, (), None) for item in others
+    )
 
 
 # User settings (stored values over SETTINGS)
