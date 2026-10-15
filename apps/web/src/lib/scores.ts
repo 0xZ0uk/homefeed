@@ -7,6 +7,13 @@
 export const MIN_SCORE = 1;
 export const MAX_SCORE = 10;
 
+/**
+ * From this score up a rating is top tier, as the API counts it: videos rated
+ * this high make their channels ones you like, whose featured channels Discover
+ * suggests.
+ */
+export const TOP_TIER_THRESHOLD = 7;
+
 /** Every score, worst first. */
 export const SCORES: readonly number[] = Array.from(
   { length: MAX_SCORE - MIN_SCORE + 1 },

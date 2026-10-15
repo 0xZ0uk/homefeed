@@ -2,13 +2,17 @@
 
 Serves the real FastAPI app (`homefeed_api.main.app`) on 127.0.0.1:$E2E_API_PORT with:
 
-- a `FakeGateway` holding two channels and their uploads, so nothing talks to YouTube;
+- a `FakeGateway` holding two subscribed channels and their uploads, so nothing talks to
+  YouTube, plus Metalworking, which Woodworking features and nobody subscribes to (Discover
+  suggests it once Woodworking is liked) and Gardening, subscribed only with `noisy=true`;
 - no RSS polling on feed refresh, and a stub embedding provider;
 - a throwaway data dir ($E2E_DATA_DIR, or a new temp dir removed on exit);
 - `POST /__e2e__/reset`, which recreates the database, subscribes to both channels,
   stores their uploads as candidates (with LLM tags on some, see `VIDEO_TAGS`) and
   builds today's feed. Tests call it first. `?fresh=true` leaves it a fresh install
-  instead: no subscriptions, no feed, first-run setup not done;
+  instead: no subscriptions, no feed, first-run setup not done. `?noisy=true` also
+  subscribes to Gardening, whose six uploads all end up in the feed: a channel that keeps
+  showing up;
 - a feed refresh that "polls" by storing the subscribed channels' uploads as candidates
   (the real poller would fetch RSS), so subscribing then building a feed works;
 - `POST /__e2e__/similar`, which embeds videos at given similarities to a seed video and
@@ -76,6 +80,8 @@ def main() -> None:
 
 WOOD_ID = "UC" + "w" * 22
 BIRDS_ID = "UC" + "b" * 22
+METAL_ID = "UC" + "m" * 22
+GARDEN_ID = "UC" + "g" * 22
 
 # (video id, title, hours since upload); Birdwatching's uploads are the oldest, so a
 # neutral prior ranks them last.
@@ -88,10 +94,21 @@ BIRDS_VIDEOS = [
     ("bird0000001", "Spotting warblers in spring", 30),
     ("bird0000002", "Owls at night", 31),
 ]
+METAL_VIDEOS = [
+    ("metal000001", "Welding aluminium at home", 5),
+    ("metal000002", "Forging a knife blade", 6),
+    ("metal000003", "Sharpening a chisel on a stone", 7),
+]
+GARDEN_VIDEOS = [(f"gard{n:07d}", f"Pruning roses, part {n}", 40 + n) for n in range(1, 7)]
 # Tags as the LLM tagger would have stored them: (label, confidence) by video id.
 VIDEO_TAGS = {
     "wood0000002": [("workbench", 0.9), ("woodworking", 0.8), ("hand tools", 0.5)],
     "wood0000003": [("woodworking", 0.7)],
+    # Metalworking's uploads are stored, as a look at the channel would leave them, and
+    # tagged, so its suggestion can say what it's about.
+    "metal000001": [("metalworking", 0.9), ("welding", 0.8)],
+    "metal000002": [("metalworking", 0.9), ("forging", 0.7), ("welding", 0.2)],
+    "metal000003": [("metalworking", 0.8), ("sharpening", 0.6)],
 }
 
 
@@ -108,8 +125,8 @@ def build_app() -> "FastAPI":
     app.dependency_overrides[get_embedder] = lambda: StubEmbeddingProvider()
 
     @app.post("/__e2e__/reset", include_in_schema=False)
-    def e2e_reset(fresh: bool = False) -> Response:
-        reset_data(fresh=fresh)
+    def e2e_reset(fresh: bool = False, noisy: bool = False) -> Response:
+        reset_data(fresh=fresh, noisy=noisy)
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @app.post("/__e2e__/similar", include_in_schema=False)
@@ -136,6 +153,8 @@ def make_gateway() -> "FakeGateway":
     for channel_id, title, handle, uploads in [
         (WOOD_ID, "Woodworking", "@wood", WOOD_VIDEOS),
         (BIRDS_ID, "Birdwatching", "@birds", BIRDS_VIDEOS),
+        (METAL_ID, "Metalworking", "@metal", METAL_VIDEOS),
+        (GARDEN_ID, "Gardening", "@garden", GARDEN_VIDEOS),
     ]:
         channel = make_channel(channel_id, title=title, handle=handle)
         gateway.add_channel(
@@ -155,6 +174,8 @@ def make_gateway() -> "FakeGateway":
         )
         # Searching for the channel's lowercase name finds it by its newest video.
         gateway.add_search(title.lower(), [gateway.videos[gateway.uploads[channel_id][0].id]])
+    # Woodworking features Metalworking, which nobody subscribes to.
+    gateway.add_featured(WOOD_ID, [gateway.channels[METAL_ID]], subscriber_count=48_000)
     return gateway
 
 
@@ -214,9 +235,9 @@ def set_channel_picture(channel_id: str, url: str) -> None:
         )
 
 
-def reset_data(*, fresh: bool = False) -> None:
-    """Recreate the database and seed it: two subscriptions, their uploads, a feed.
-    A fresh install gets none of that."""
+def reset_data(*, fresh: bool = False, noisy: bool = False) -> None:
+    """Recreate the database and seed it: two subscriptions (three when `noisy`), their
+    uploads, a feed. A fresh install gets none of that."""
     from homefeed_core import curation, feeds, playback, tags, videos
     from homefeed_core.candidates import SUBSCRIPTION, record
     from homefeed_core.config import get_settings
@@ -240,8 +261,9 @@ def reset_data(*, fresh: bool = False) -> None:
         with get_session_factory().begin():  # creates the database
             pass
         return
+    subscribed = [WOOD_ID, BIRDS_ID, *([GARDEN_ID] if noisy else [])]
     with get_session_factory().begin() as session:
-        for channel in gateway.channels.values():
+        for channel in (gateway.channels[channel_id] for channel_id in subscribed):
             curation.subscribe(session, gateway, channel_url(channel.id))
             uploads = [gateway.videos[upload.id] for upload in gateway.uploads[channel.id]]
             for video in uploads:
@@ -252,6 +274,8 @@ def reset_data(*, fresh: bool = False) -> None:
                 source=SUBSCRIPTION,
                 source_detail=channel.id,
             )
+        for upload in gateway.uploads[METAL_ID]:
+            videos.store_video(session, gateway.videos[upload.id])
         for video_id, proposals in VIDEO_TAGS.items():
             tags.set_llm_tags(
                 session,
@@ -259,7 +283,11 @@ def reset_data(*, fresh: bool = False) -> None:
                 [tags.ProposedTag(label, confidence) for label, confidence in proposals],
                 prompt_version=TAG_PROMPT_VERSION,
             )
-        feeds.build_feed(session, rng=random.Random(0))
+        feed = feeds.build_feed(session, rng=random.Random(0))
+        # A feed shows two videos of a channel at most. "Show more" twice brings in
+        # the rest, so Gardening has six picks.
+        for _ in range(2 if noisy else 0):
+            feeds.extend_feed(session, feed.id, rng=random.Random(0))
     gateway.calls.clear()
 
 

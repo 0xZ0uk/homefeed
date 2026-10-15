@@ -209,7 +209,7 @@ Before a model exists, `alpha = 0` and `model_score = 0`. Every scored item carr
 
 ## 8. Data model
 
-Tables (SQLite): `channels`, `videos`, `video_features` (embedding in a sqlite-vec virtual table, plus tags and the model/prompt versions that produced them), `video_llm_tags` (topic, depth, clickbait, rage-bait per video and prompt version, with the model that produced them), `tags` (slug, label), `tag_aliases` (alias slug, tag, source auto|user), `video_tags` (video, tag, source llm|manual, confidence, prompt_version, removed_at tombstone), `candidates` (video, source, source_detail, first_seen), `tag_discovery_runs` (tag, last run), `feeds` (date, created_at, model_version), `feed_items` (feed, video, position, score breakdown JSON, explanation, is_exploration, selection_probability, dismissed_at, dismiss_reason), `ratings` (video, score, value, rated_at, updated_at), `watch_events` (video, position, event type, at), `channel_prefs` (prior, pinned, muted), `tag_subscriptions` (tag, weight, hide), `keyword_mutes`, `saved_searches` (query, filters, schedule), `external_sources` (kind, url, schedule), `queue_items`, `playlists`, `playlist_items`, `model_versions` (path, metrics JSON, created_at, active), `extractor_events` (operation, success, error, at), `settings`.
+Tables (SQLite): `channels`, `videos`, `video_features` (embedding in a sqlite-vec virtual table, plus tags and the model/prompt versions that produced them), `video_llm_tags` (topic, depth, clickbait, rage-bait per video and prompt version, with the model that produced them), `tags` (slug, label), `tag_aliases` (alias slug, tag, source auto|user), `video_tags` (video, tag, source llm|manual, confidence, prompt_version, removed_at tombstone), `candidates` (video, source, source_detail, first_seen), `tag_discovery_runs` (tag, last run), `feeds` (date, created_at, model_version), `feed_items` (feed, video, position, score breakdown JSON, explanation, is_exploration, selection_probability, dismissed_at, dismiss_reason), `ratings` (video, score, value, rated_at, updated_at), `watch_events` (video, position, event type, at), `channel_prefs` (prior, pinned, muted, muted_until, trial_until), `tag_subscriptions` (tag, weight, hide), `keyword_mutes`, `saved_searches` (query, filters, schedule), `external_sources` (kind, url, schedule), `queue_items`, `playlists`, `playlist_items`, `model_versions` (path, metrics JSON, created_at, active), `extractor_events` (operation, success, error, at), `settings`.
 
 Store the score as an integer (`7`) and the numeric value alongside it.
 
@@ -221,7 +221,7 @@ Store the score as an integer (`7`) and the numeric value alongside it.
 | Videos | `GET /videos/{id}`, `GET /videos/{id}/manifest.mpd`, `GET /videos/{id}/media/{itag}` (Range proxy), `GET /videos/{id}/segments` (SponsorBlock), `GET /videos/{id}/similar` (only when asked), `POST /resolve` `{url}` |
 | Ratings and watching | `GET /ratings/{video_id}`, `PUT /ratings/{video_id}` `{score}`, `DELETE /ratings/{video_id}`, `POST /watch-events` `{video_id, event_type, position, duration}` |
 | Library | `GET/POST/PATCH/DELETE /queue`, `GET /history?q=&unrated=`, `GET /history/summary` (watched and unrated counts), `/playlists` CRUD |
-| Curation | `/channels` (subscribe by URL, list, update prior/pin/mute, unsubscribe), `/tag-subscriptions` and `/tags/{slug}/subscribe|mute|subscription`, `/keyword-mutes`, `/saved-searches`, `/external-sources` |
+| Curation | `/channels` (subscribe by URL, list, update prior/pin/mute or mute for some days, unsubscribe), `/channels/health` (per channel: picks lately, how many watched, ratings, last watched), `/channels/{id}/trial` (start a two-week trial; `/keep` it; `DELETE` ends it), `/tag-subscriptions` and `/tags/{slug}/subscribe|mute|subscription`, `/keyword-mutes`, `/saved-searches`, `/external-sources` |
 | Discovery | `GET /search?q=&filters`, `GET /channels/{id}/uploads`, `GET /channels/{id}/featured`, `GET /discover/suggested-channels` |
 | Insights and models | `GET /insights/weekly` (good rate, score distribution, rating rate, model vs curation share), `GET /models`, `POST /models/{id}/activate` |
 | Ops | `GET /health`, `GET /status/extractors`, `POST /import/takeout`, `GET /export` |
@@ -278,7 +278,7 @@ Each milestone ends with tests passing, lint clean, and a short summary of what 
 - Status page from `extractor_events`; scheduled live smoke test of the Gateway (not in CI).
 - Full JSON export.
 - Dockerfiles (web via `turbo prune @homefeed/web --docker`; Python images via `uv sync --package <name> --frozen`) and `docker-compose.yml` with a shared data volume.
-- Playwright flows: view feed, watch and rate, dismiss, edit a channel prior.
+- Playwright flows: view feed, watch and rate, dismiss, edit a channel prior, try a suggested channel.
 
 ## 12. Testing
 

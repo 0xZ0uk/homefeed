@@ -28,7 +28,7 @@ nub run tag            # tag only (same videos as the worker); add --all for eve
 
 ## End-to-end tests
 
-Playwright flows in `apps/e2e` (view the feed, watch and rate, dismiss, edit a channel prior) run the real web app (`vite dev`) and API against a fake Gateway with a throwaway data dir, so they never touch YouTube or your `data/`. The API side is `apps/e2e/fake_api.py`, which seeds two channels and today's feed; tests reset it before each run.
+Playwright flows in `apps/e2e` (view the feed, watch and rate, dismiss, edit a channel prior, try a suggested channel) run the real web app (`vite dev`) and API against a fake Gateway with a throwaway data dir, so they never touch YouTube or your `data/`. The API side is `apps/e2e/fake_api.py`, which seeds two channels and today's feed (plus a channel for Discover to suggest); tests reset it before each run.
 
 ```sh
 nub run --filter @homefeed/e2e e2e:install   # once: download Chromium for Playwright
@@ -100,7 +100,7 @@ The feed size and discovery slots, video length bounds, the daily feed and train
 
 ## Running the worker inside the API
 
-By default the scheduled jobs (polling, enrichment, the daily feed, nightly training) run in the separate `worker` process, which is what Docker Compose does. Set `RUN_WORKER_IN_API=true` to run them on a background thread of the API process instead (one process, e.g. for a desktop app), and don't start a worker then. Either way, a process that starts after the daily feed or training time (see Settings; a laptop that was asleep or off) builds today's feed and trains the model right away if they're missing or overdue.
+By default the scheduled jobs (polling, enrichment, the daily feed, nightly training, and ending channel trials that ran out) run in the separate `worker` process, which is what Docker Compose does. Set `RUN_WORKER_IN_API=true` to run them on a background thread of the API process instead (one process, e.g. for a desktop app), and don't start a worker then. Either way, a process that starts after the daily feed or training time (see Settings; a laptop that was asleep or off) builds today's feed and trains the model right away if they're missing or overdue.
 
 ## Extractor status and live smoke test
 

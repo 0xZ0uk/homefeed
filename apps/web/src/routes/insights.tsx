@@ -538,7 +538,7 @@ function ScoreShares({ weeks }: { weeks: readonly WeekInsights[] }) {
       description={
         shown.length === 0
           ? "Where the scores of each week's feed items came from."
-          : "Where the scores of each week's feed items came from: the trained model, your channel priors and tag subscriptions, or similarity to videos you rated."
+          : "Where the scores of each week's feed items came from: the trained model, your channel preferences and tag subscriptions, or similarity to videos you rated."
       }
     >
       {shown.length === 0 ? (
