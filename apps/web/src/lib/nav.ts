@@ -5,6 +5,7 @@ import {
   ChartLine,
   Compass,
   Cpu,
+  Heart,
   History,
   House,
   Library,
@@ -150,6 +151,13 @@ export const YOU: NavDestination = {
         "The channels, tags and mutes that shape what the feed picks.",
       icon: SlidersHorizontal,
       to: "/subscriptions",
+    },
+    {
+      label: "Taste",
+      description:
+        "What the feed believes about you, from your topics, channels and ratings, and how to change it.",
+      icon: Heart,
+      to: "/taste",
     },
     {
       label: "Insights",

@@ -111,7 +111,7 @@ test("Explore leads to discovery, search, saved searches and sources", async ({
   await expect(page).toHaveURL("/subscriptions?tab=sources");
 });
 
-test("You leads to the subscriptions, insights, models, settings and status", async ({
+test("You leads to the subscriptions, taste, insights, models, settings and status", async ({
   page,
 }) => {
   await open(page, "/you");
@@ -121,6 +121,7 @@ test("You leads to the subscriptions, insights, models, settings and status", as
   });
   await expect(cards.getByRole("link")).toHaveText([
     "Subscriptions",
+    "Taste",
     "Insights",
     "Models",
     "Settings",
@@ -233,6 +234,7 @@ const PAGE_TITLES = [
   ["/explore", "Explore"],
   ["/library", "Library"],
   ["/you", "You"],
+  ["/taste", "Your taste"],
   ["/playlists", "Playlists"],
   ["/insights", "Insights"],
   ["/models", "Ranking models"],

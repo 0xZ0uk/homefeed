@@ -51,6 +51,8 @@ from homefeed_core import (
     similar,
     sponsorblock,
     tags,
+    taste,
+    trainer,
     trials,
     user_settings,
     videos,
@@ -1694,6 +1696,120 @@ def get_discovery_recap(
         topics=[
             DiscoveredTopicOut.model_validate(topic, from_attributes=True) for topic in recap.topics
         ],
+    )
+
+
+class TasteTagOut(BaseModel):
+    tag_id: int
+    slug: str
+    label: str
+    weight: float = Field(
+        description="The tag's slider, -1 to 1: positive follows it (its videos get a boost), "
+        "negative mutes it"
+    )
+    hide: bool = Field(
+        description="A muted tag at -1 drops its videos from the feed instead of ranking them down"
+    )
+    picks: int = Field(
+        description="Distinct videos carrying the tag in feeds built in the last `days` days "
+        "(a video in several feeds counts once)"
+    )
+    watched_picks: int = Field(description="Of those picks, how many were played or rated")
+    rating_count: int = Field(description="Videos carrying the tag that you rated, all time")
+    average_score: float | None = Field(
+        description="Their average score, 1 to 10; null without ratings"
+    )
+
+
+class PriorCountsOut(BaseModel):
+    """How many subscribed channels hold each preference (`prior` in the channels API)."""
+
+    love: int
+    like: int
+    neutral: int
+    skeptical: int
+
+
+class RatedChannelOut(BaseModel):
+    channel_id: str
+    title: str
+    handle: str | None
+    thumbnail_url: str | None
+    rating_count: int = Field(description="Videos of the channel that you rated")
+    average_score: float = Field(description="Their average score, 1 to 10")
+
+
+class DismissalCountOut(BaseModel):
+    reason: str | None = Field(description="Why the videos were dismissed; null: no reason given")
+    count: int = Field(description="Distinct videos dismissed for that reason")
+
+
+class TasteSignalsOut(BaseModel):
+    ratings: int = Field(description="Videos you rated, all time")
+    watched: int = Field(
+        description="Videos you played or rated, all time (the rated ones are among them)"
+    )
+    more_like_this: int = Field(description='Videos marked "more like this"')
+    less_like_this: int = Field(description='Videos marked "less like this"')
+    dismissals: list[DismissalCountOut] = Field(
+        description="Videos dismissed from a feed in the last `days` days, by reason, the most "
+        "common first"
+    )
+
+
+class TasteOut(BaseModel):
+    days: int = Field(description="The window picks and dismissals are counted over, in days")
+    total_picks: int = Field(
+        description="Distinct videos in feeds built in the window: what a topic's share of "
+        "your picks is a share of (a video has several tags, so shares overlap)"
+    )
+    min_ratings_to_train: int = Field(
+        description="How many ratings the ranking model needs before it is first trained"
+    )
+    tags: list[TasteTagOut] = Field(description="Followed and muted tags, by label")
+    channel_priors: PriorCountsOut
+    unfollowed_channels: list[RatedChannelOut] = Field(
+        description="Channels you don't follow whose videos you rated well (an average of "
+        f"{taste.WELL_RATED_AVERAGE} or more from at least {taste.WELL_RATED_MIN_RATINGS} "
+        "ratings), the best first. Channels you hid from Discover are left out."
+    )
+    signals: TasteSignalsOut
+
+
+@app.get("/taste", tags=["taste"])
+def get_taste(
+    session: SessionDep,
+    days: Annotated[
+        int,
+        Query(
+            ge=1,
+            le=taste.MAX_DAYS,
+            description="How many days of feeds and dismissals count",
+        ),
+    ] = taste.DEFAULT_DAYS,
+) -> TasteOut:
+    """What the app has learned about you, for the Taste page: how each followed or muted
+    tag fares in your picks, how your channels are set, and how you steer the feed.
+
+    Per tag: its weight, how many distinct videos carrying it were picked in the last
+    `days` days (and how many of those you watched), and your ratings of its videos. Also
+    the number of channels per preference, channels you rated well but don't follow, and
+    the counts of your ratings, "more like this" and "less like this", and dismissals by
+    reason. It reports the numbers; what to make of them (a topic taking most of the
+    picks, one that hardly shows up) is up to the page.
+    """
+    summary = taste.taste_summary(session, days=days)
+    return TasteOut(
+        days=summary.days,
+        total_picks=summary.total_picks,
+        min_ratings_to_train=trainer.MIN_EXPLICIT_RATINGS,
+        tags=[TasteTagOut.model_validate(tag, from_attributes=True) for tag in summary.tags],
+        channel_priors=PriorCountsOut.model_validate(summary.channel_priors, from_attributes=True),
+        unfollowed_channels=[
+            RatedChannelOut.model_validate(channel, from_attributes=True)
+            for channel in summary.unfollowed_channels
+        ],
+        signals=TasteSignalsOut.model_validate(summary.signals, from_attributes=True),
     )
 
 

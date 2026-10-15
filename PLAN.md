@@ -228,6 +228,7 @@ Store the score as an integer (`7`) and the numeric value alongside it.
 | Curation | `/channels` (subscribe by URL, list, update prior/pin/mute or mute for some days, unsubscribe), `/channels/health` (per channel: picks lately, how many watched, ratings, last watched), `/channels/{id}/trial` (start a two-week trial; `/keep` it; `DELETE` ends it), `/tag-subscriptions` and `/tags/{slug}/subscribe|mute|subscription`, `/keyword-mutes`, `/saved-searches`, `/external-sources` |
 | Discovery | `GET /search?q=&filters`, `GET /channels/{id}/uploads`, `GET /channels/{id}/featured`, `GET /discover/suggested-channels` |
 | Insights and models | `GET /insights/weekly` (good rate, score distribution, rating rate, model vs curation share), `GET /insights/discoveries?days=` (the last `days` days against the days before: channels first watched, kept and rated 7 or higher, the share of watched videos from them, new topics), `GET /models`, `POST /models/{id}/activate` |
+| Taste | `GET /taste?days=30` (per followed or muted tag: picks, watched, ratings; channels per preference; channels rated well but not followed; counts of ratings, feedback and dismissals by reason) |
 | Ops | `GET /health`, `GET /status/extractors`, `POST /import/takeout`, `GET /export` |
 
 Auth lives in the web app (single password, session cookie). The API binds to the internal Docker network only.
