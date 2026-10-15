@@ -14,8 +14,14 @@ const INACTIVE = "opacity-0 motion-safe:scale-25 motion-safe:blur-xs";
 
 type QueueMessage = { ok: boolean; text: string };
 
-/** What a toggle did: its message, and whether it was adding to the queue. */
-export type QueueResult = QueueMessage & { added: boolean };
+/**
+ * What a toggle did: its message, whether it was adding to the queue, and the
+ * queue item it added (null when it didn't add one).
+ */
+export type QueueResult = QueueMessage & {
+  added: boolean;
+  itemId: number | null;
+};
 
 /**
  * Whether a video is in the watch queue, and a toggle to add or remove it.
@@ -32,9 +38,13 @@ export function useQueueToggle(
   const [message, setMessage] = useState<QueueMessage | null>(null);
   const invalidate = () =>
     queryClient.invalidateQueries({ queryKey: queueQuery.queryKey });
-  const report = (next: QueueMessage, added: boolean) => {
+  const report = (
+    next: QueueMessage,
+    added: boolean,
+    itemId: number | null = null,
+  ) => {
     setMessage(next);
-    onResult?.({ ...next, added });
+    onResult?.({ ...next, added, itemId });
   };
 
   const add = useMutation({
@@ -45,6 +55,7 @@ export function useQueueToggle(
           ? { ok: true, text: "Added to your queue." }
           : { ok: false, text: result.message },
         true,
+        result.ok ? result.item.id : null,
       ),
     onError: () =>
       report(

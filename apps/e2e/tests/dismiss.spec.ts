@@ -1,3 +1,5 @@
+import type { Route } from "@playwright/test";
+
 import {
   WOODWORKING,
   apiGet,
@@ -121,7 +123,7 @@ test("a dismissal that can't be saved is taken back, and says so", async ({
   expect((await stored(request)).item.dismissed_at).toBeNull();
 });
 
-test("a restoration that can't be saved dismisses the card again, and says so", async ({
+test("a restoration that can't be saved dismisses the card again, says so and can be tried again", async ({
   page,
   request,
 }) => {
@@ -134,21 +136,60 @@ test("a restoration that can't be saved dismisses the card again, and says so", 
   await expect
     .poll(async () => (await stored(request)).item.dismissed_at)
     .toBeTruthy();
-  await page.route(
-    (url) => isServerFn(url, "undismissItem"),
-    (route) => route.abort(),
-  );
+  const fails = (url: URL) => isServerFn(url, "undismissItem");
+  const abort = (route: Route) => route.abort();
+  await page.route(fails, abort);
 
   await actionStatus(page, "Dismissed")
     .getByRole("button", { name: "Undo" })
     .click();
 
-  await expect(
-    actionStatus(page, `Couldn't restore “${video.title}”. Try again later.`),
-  ).toBeVisible();
+  const failed = actionStatus(page, `Couldn't restore “${video.title}”.`);
+  await expect(failed).toBeVisible();
   await expect(feedItem(page, video.title)).toHaveCount(0);
   const { item } = await stored(request);
   expect(item.dismiss_reason).toBe("Too long");
+
+  // The card is out of sight, so the status offers the Undo again.
+  await page.unroute(fails, abort);
+  await failed.getByRole("button", { name: "Undo" }).click();
+  await expect(actionStatus(page, `Restored “${video.title}”.`)).toBeVisible();
+  await expect(feedItem(page, video.title)).toBeVisible();
+  await expect
+    .poll(async () => (await stored(request)).item.dismissed_at)
+    .toBeNull();
+});
+
+test("an Undo before the dismissal is saved still brings the card back", async ({
+  page,
+  request,
+}) => {
+  await open(page, "/");
+  // The dismissal takes a while to reach the API.
+  await page.route(
+    (url) => isServerFn(url, "dismissItem"),
+    async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      await route.continue();
+    },
+  );
+  await feedItem(page, video.title)
+    .getByRole("button", { name: `More actions for ${video.title}` })
+    .click();
+  await page.getByRole("menuitem", { name: "Clickbait" }).click();
+  await expect(feedItem(page, video.title)).toHaveCount(0);
+
+  const restored = page.waitForResponse((response) =>
+    isServerFn(new URL(response.url()), "undismissItem"),
+  );
+  await actionStatus(page, "Dismissed")
+    .getByRole("button", { name: "Undo" })
+    .click();
+  await expect(feedItem(page, video.title)).toBeVisible();
+  // Once the dismissal and then the restoration are saved, the card is still there.
+  await restored;
+  await expect(feedItem(page, video.title)).toBeVisible();
+  expect((await stored(request)).item.dismissed_at).toBeNull();
 });
 
 test("a dismissed card on a past feed says so in words, not by fading", async ({

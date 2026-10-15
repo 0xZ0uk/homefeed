@@ -60,3 +60,23 @@ export function withItemDismissal<
     ),
   };
 }
+
+/**
+ * `feed` with the server's answer for an item: the dismissal fields of `saved`
+ * (the timestamp the server gave, say), unless the item has meanwhile been
+ * dismissed or restored again, in which case what is on screen stands. Returns
+ * `feed` itself when it has no such item or nothing changes.
+ */
+export function withSavedDismissal<
+  T extends Dismissable,
+  F extends { items: T[] },
+>(feed: F, saved: Dismissable): F {
+  const item = feed.items.find((candidate) => candidate.id === saved.id);
+  if (!item || (item.dismissed_at === null) !== (saved.dismissed_at === null)) {
+    return feed;
+  }
+  return withItemDismissal(feed, saved.id, {
+    dismissed_at: saved.dismissed_at,
+    dismiss_reason: saved.dismiss_reason,
+  });
+}

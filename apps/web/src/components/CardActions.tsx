@@ -1,6 +1,6 @@
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ListCheck, ListPlus, ThumbsDown, ThumbsUp } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 
 import { useQueueToggle } from "#/components/QueueButton";
 import { ScoreScale } from "#/components/ScoreScale";
@@ -27,21 +27,27 @@ import {
 } from "#/lib/feedback";
 import { cn } from "#/lib/utils";
 import { saveFeedback } from "#/server/feeds";
+import { dequeue, enqueueVideo, queueQuery } from "#/server/queue";
 
 /**
  * Saving "more like this" and "less like this" for videos. Pressing a signal
- * sets it at once (`apply` shows it wherever the video is on screen, and is
- * called again with the earlier signal if saving fails), says so in the status
- * line with an Undo, and saves it in the background. Saves run one at a time,
- * in order, so the last press is the one that sticks.
+ * sets it at once (`apply` shows it wherever the video is on screen), says so
+ * in the status line with an Undo, and saves it in the background. Saves run
+ * one at a time, in order, so the last press is the one that sticks. When
+ * saving fails, the earlier signal is shown again and `reload` loads what the
+ * server holds, as a failed request doesn't say whether it got there.
  *
  * Returns what a card calls when one of its two buttons is pressed.
  */
 export function useFeedbackToggle({
   apply,
+  reload,
   announce,
 }: {
-  apply: (videoId: string, signal: Signal | null) => void;
+  /** Shows a signal for a video wherever it is on screen. */
+  apply: (videoId: string, signal: Signal | null) => void | Promise<void>;
+  /** Loads again whatever shows feedback. */
+  reload: () => void;
   announce: (status: ActionStatus) => void;
 }) {
   const mutation = useMutation({
@@ -49,12 +55,13 @@ export function useFeedbackToggle({
     mutationFn: ({ videoId, signal }: FeedbackChange) =>
       saveFeedback({ data: { videoId, signal } }),
     onMutate: ({ videoId, signal }) => apply(videoId, signal),
-    onError: (_error, { videoId, title, before }) => {
-      apply(videoId, before);
+    onError: async (_error, { videoId, title, before }) => {
+      await apply(videoId, before);
       announce({
         ok: false,
         message: `Couldn't save that for “${title}”. Try pressing it again.`,
       });
+      reload();
     },
   });
 
@@ -72,7 +79,7 @@ export function useFeedbackToggle({
     });
     announce(
       undoing
-        ? { ok: true, message: UNDONE_MESSAGE }
+        ? { ok: true, message: UNDONE_MESSAGE, focus: true }
         : {
             ok: true,
             message: feedbackMessage(video.title, signal, before),
@@ -88,37 +95,47 @@ export function useFeedbackToggle({
 /**
  * A video's place in the watch queue, for the "Later" button: whether it's
  * queued and a toggle, as `useQueueToggle` has them. What a press did is said
- * in the status line, with an Undo that toggles it back.
+ * in the status line, with an Undo that puts it back: it takes the added item
+ * off the queue by its id, or adds the video again, whatever state the queue is
+ * in by then.
  */
 export function useLater(
   video: { video_id: string; title: string },
   announce: (status: ActionStatus) => void,
 ) {
-  const latest = useRef<ReturnType<typeof useQueueToggle> | null>(null);
-  const undoing = useRef(false);
-  const queue = useQueueToggle(video.video_id, ({ ok, added, text }) => {
-    const wasUndo = undoing.current;
-    undoing.current = false;
+  const queryClient = useQueryClient();
+  const undo = useMutation({
+    mutationFn: async ({
+      added,
+      itemId,
+    }: {
+      added: boolean;
+      itemId: number | null;
+    }) => {
+      if (!added) {
+        const result = await enqueueVideo({
+          data: { videoId: video.video_id },
+        });
+        if (!result.ok) throw new Error(result.message);
+      } else if (itemId !== null) {
+        await dequeue({ data: { id: itemId } });
+      }
+    },
+    onSuccess: () =>
+      announce({ ok: true, message: UNDONE_MESSAGE, focus: true }),
+    onError: () =>
+      announce({ ok: false, message: "Couldn't undo that. Try again." }),
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: queueQuery.queryKey }),
+  });
+  return useQueueToggle(video.video_id, ({ ok, added, text, itemId }) => {
     if (!ok) return announce({ ok: false, message: text });
-    if (wasUndo) return announce({ ok: true, message: UNDONE_MESSAGE });
     announce({
       ok: true,
       message: queuedMessage(video.title, added),
-      undo: () => {
-        // The queue is reloading just after a toggle; wait for it.
-        const current = latest.current;
-        if (!current?.ready) return;
-        undoing.current = true;
-        current.toggle();
-      },
+      undo: () => undo.mutate({ added, itemId }),
     });
   });
-  // What an Undo toggles is the queue as it is then, not as it was when the
-  // status appeared.
-  useEffect(() => {
-    latest.current = queue;
-  });
-  return queue;
 }
 
 /** The video whose feedback is changed: what it has now, and its title. */

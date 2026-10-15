@@ -327,10 +327,6 @@ def _similarity_phrase(
     nearest = features.top_tier.nearest_video_id if features and features.top_tier else None
     if nearest is not None and nearest == skip_video_id:
         return None
-    if nearest is not None and nearest == item.candidate.video_id:
-        # A rated video is never a candidate, so this one is its own nearest top-tier
-        # video because it was marked "more like this".
-        return "you asked for more like this"
     return f"similar to {_describe_video(videos.get(nearest) if nearest else None)}"
 
 

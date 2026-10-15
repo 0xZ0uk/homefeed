@@ -56,13 +56,21 @@ function Carousel({ videos, now }: { videos: DiscoveryVideo[]; now: Date }) {
   const headingId = useId();
   const { scroller, page, pages, goTo } = usePages(videos.length);
   const reducedMotion = usePrefersReducedMotion();
-  const { status, announce, ref: statusRef, hold } = useActionStatus();
+  const { status, announce, ref: statusRef } = useActionStatus();
   const queryClient = useQueryClient();
   const toggleFeedback = useFeedbackToggle({
-    apply: (videoId, signal) =>
+    apply: async (videoId, signal) => {
+      await queryClient.cancelQueries({
+        queryKey: discoveryVideosQuery.queryKey,
+      });
       queryClient.setQueryData(discoveryVideosQuery.queryKey, (shown) =>
         shown ? withFeedback(shown, videoId, signal) : shown,
-      ),
+      );
+    },
+    reload: () =>
+      queryClient.invalidateQueries({
+        queryKey: discoveryVideosQuery.queryKey,
+      }),
     announce,
   });
   const [paused, setPaused] = useState<boolean | null>(null);
@@ -127,7 +135,6 @@ function Carousel({ videos, now }: { videos: DiscoveryVideo[]; now: Date }) {
         <ActionStatusLine
           status={status}
           statusRef={statusRef}
-          onHold={hold}
           className="absolute top-full left-0 z-20 mt-1 max-w-full"
         />
       </div>

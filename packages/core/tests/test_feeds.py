@@ -829,7 +829,7 @@ def test_explanations_name_the_nearest_video_the_user_wanted_more_of(
     ]
 
 
-def test_a_video_marked_more_like_this_comes_back_explained_as_asked_for(
+def test_a_video_marked_more_like_this_does_not_push_itself_up_the_next_feed(
     sessions: sessionmaker[Session],
 ) -> None:
     marked = vid(PLAIN, 40)
@@ -843,8 +843,27 @@ def test_a_video_marked_more_like_this_comes_back_explained_as_asked_for(
 
     [item] = feed.items
     assert item.video_id == marked
-    assert item.breakdown.similarity == pytest.approx(SIMILARITY_WEIGHT)
-    assert item.explanation == "New from your subscriptions · you asked for more like this"
+    # It isn't compared with itself, so it is ranked on its own merits and says why.
+    assert item.breakdown.similarity == 0.0
+    assert item.breakdown.similarity_features is not None
+    assert item.breakdown.similarity_features.top_tier is None
+    assert item.explanation == "New from your subscriptions"
+
+
+def test_a_video_marked_less_like_this_keeps_itself_down(
+    sessions: sessionmaker[Session],
+) -> None:
+    marked = vid(PLAIN, 40)
+    with sessions.begin() as session:
+        session.execute(text("DELETE FROM candidates"))
+        add_videos(session, PLAIN, range(40, 41))
+        set_feedback(session, marked, LESS)
+        store_embedding(session, marked, unit(0))
+
+    [item] = build(sessions).items
+
+    assert item.video_id == marked
+    assert item.breakdown.similarity == pytest.approx(-SIMILARITY_WEIGHT)
 
 
 def test_feedback_is_not_a_rating(sessions: sessionmaker[Session]) -> None:

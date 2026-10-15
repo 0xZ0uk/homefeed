@@ -282,13 +282,15 @@ def discover(
     there's no randomness: the picks change only when the pool or the ranking does."""
     settings = settings or get_settings()
     now = now or datetime.now(UTC)
-    today = get_feed(session, local_today(now, get_user_settings(session, settings).tz))
+    in_todays_feed = _feed_video_ids(
+        session, local_today(now, get_user_settings(session, settings).tz)
+    )
     subscribed = set(curation_prefs.subscribed_channel_ids(session))
     ranking = _rank_pool(
         session,
         settings=settings,
         now=now,
-        exclude={item.video_id for item in today.items} if today else (),
+        exclude=in_todays_feed,
         keep=lambda c: c.source != SUBSCRIPTION and c.channel_id not in subscribed,
     )
     slots = _compose(
@@ -443,6 +445,25 @@ def _tag_confidences(
         video_id: {tag.tag_id: tag.confidence for tag in video_tags}
         for video_id, video_tags in get_video_tags(session, video_ids).items()
     }
+
+
+def _feed_video_ids(session: Session, feed_date: date) -> set[str]:
+    """The videos in the latest feed built for `feed_date`, dismissed ones included. It
+    reads no more than that, unlike `get_feed`."""
+    return set(
+        session.execute(
+            text(
+                """
+                SELECT i.video_id FROM feed_items AS i
+                WHERE i.feed_id = (
+                    SELECT id FROM feeds WHERE date = :date
+                    ORDER BY created_at DESC, id DESC LIMIT 1
+                )
+                """
+            ),
+            {"date": feed_date.isoformat()},
+        ).scalars()
+    )
 
 
 def get_feed(session: Session, feed_date: date) -> Feed | None:

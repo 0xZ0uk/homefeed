@@ -3,7 +3,6 @@ import {
   useEffect,
   useRef,
   useState,
-  type FocusEvent,
   type RefObject,
 } from "react";
 
@@ -13,8 +12,25 @@ import { cn } from "#/lib/utils";
 
 /** How long a status stays, unless someone is using it. */
 const STATUS_MS = 10_000;
+/** How long to wait before looking again at a status that was in use. */
+const RECHECK_MS = 1_000;
 /** The frames to wait for a menu closing with the same press to let go of focus. */
 const FOCUS_WAIT_FRAMES = 20;
+
+/**
+ * Whether someone is using the status line: the pointer is on its button, or
+ * keyboard focus is in it. Looked at when the status is due to go, rather than
+ * kept up to date from events, which a removed button (the one just pressed)
+ * doesn't always send. Focus counts when it shows (`:focus-visible`), so that
+ * a mouse user whose focus was moved there for them isn't kept waiting.
+ */
+function inUse(line: HTMLElement | null): boolean {
+  if (!line) return false;
+  return (
+    line.matches(":hover, :focus-visible") ||
+    line.querySelector(":focus-visible") !== null
+  );
+}
 
 /**
  * Focuses `element` once nothing else has focus. A menu closing as the press
@@ -41,35 +57,27 @@ function takeFocus(element: HTMLElement) {
  * the line when the status asks for it, e.g. because the card the focused
  * control was on is gone (see `takeFocus`).
  *
- * A status goes after a few seconds, but not while the pointer is over it or
- * focus is in it (so an Undo can be reached), and each new one gets its full
- * time. The line tells `hold` whether it is in use.
+ * A status goes after a few seconds, but not while it is being used (see
+ * `inUse`, so an Undo can be reached), and each new one gets its full time.
  */
 export function useActionStatus() {
   const [status, setStatus] = useState<ActionStatus | null>(null);
-  const [inUse, setInUse] = useState({ pointer: false, focus: false });
   const ref = useRef<HTMLParagraphElement>(null);
-  const held = inUse.pointer || inUse.focus;
 
   useEffect(() => {
-    if (!status || held) return;
-    const timer = window.setTimeout(() => {
-      setStatus(null);
-      setInUse({ pointer: false, focus: false });
+    if (!status) return;
+    let timer = window.setTimeout(function check() {
+      if (inUse(ref.current)) timer = window.setTimeout(check, RECHECK_MS);
+      else setStatus(null);
     }, STATUS_MS);
     return () => window.clearTimeout(timer);
-  }, [status, held]);
+  }, [status]);
 
   const announce = useCallback((next: ActionStatus) => {
     setStatus(next);
     if (next.focus && ref.current) takeFocus(ref.current);
   }, []);
-  const hold = useCallback(
-    (by: "pointer" | "focus", on: boolean) =>
-      setInUse((current) => ({ ...current, [by]: on })),
-    [],
-  );
-  return { status, announce, ref, hold };
+  return { status, announce, ref };
 }
 
 /**
@@ -86,31 +94,19 @@ export function useActionStatus() {
 export function ActionStatusLine({
   status,
   statusRef,
-  onHold,
   className,
 }: {
   status: ActionStatus | null;
   statusRef: RefObject<HTMLParagraphElement | null>;
-  /** Told whether the pointer is over the line, or focus is in it. */
-  onHold: (by: "pointer" | "focus", on: boolean) => void;
   className?: string;
 }) {
-  const leaving = (event: FocusEvent<HTMLParagraphElement>) => {
-    if (!event.currentTarget.contains(event.relatedTarget)) {
-      onHold("focus", false);
-    }
-  };
   return (
     <p
       ref={statusRef}
       role="status"
       tabIndex={-1}
-      onPointerEnter={() => onHold("pointer", true)}
-      onPointerLeave={() => onHold("pointer", false)}
-      onFocus={() => onHold("focus", true)}
-      onBlur={leaving}
       className={cn(
-        "pointer-events-none flex w-fit flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-popover px-3 py-1.5 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 empty:sr-only",
+        "pointer-events-none flex w-fit flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-popover px-3 py-1.5 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none focus-visible:ring-3 focus-visible:ring-ring empty:sr-only",
         className,
       )}
     >

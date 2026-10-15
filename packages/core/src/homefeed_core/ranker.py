@@ -19,7 +19,9 @@ are passed to the model and, until the model can weigh them itself, also make th
 rules-based `similarity` term: how much closer the candidate's nearest top-tier video is
 than its nearest bottom-tier one, each counted only by the part above the similarity
 floor (unrelated texts still have some similarity). Candidates without an embedding get
-no similarity features and a `similarity` term of 0.
+no similarity features and a `similarity` term of 0. A candidate is not compared with
+itself in the top tier, so a video marked "more like this" doesn't push itself up the
+next feed; in the bottom tier it is, so one marked "less like this" keeps itself down.
 
 The similarity floor depends on the embedding model (see embeddings.calibration), so
 `rank` takes it; the constant below is bge-small's.
@@ -334,18 +336,37 @@ def _normalized(tier: Mapping[str, Sequence[float]]) -> dict[str, Embedding]:
 
 
 def _similarity_features(
-    embedding: Sequence[float], top: Mapping[str, Embedding], bottom: Mapping[str, Embedding]
+    embedding: Sequence[float],
+    top: Mapping[str, Embedding],
+    bottom: Mapping[str, Embedding],
+    *,
+    own_id: str | None = None,
 ) -> SimilarityFeatures:
-    """`similarity_features` with the tier sets already normalized."""
+    """`similarity_features` with the tier sets already normalized.
+
+    A candidate is not compared with itself in the top tier (`own_id`): a video marked
+    "more like this" is in that set, but it should shape what is ranked, not push itself
+    up the next feed (a rated video never competes with itself, as rated videos aren't
+    candidates). In the bottom tier it is, so one marked "less like this" keeps itself
+    down."""
     unit = normalize(embedding)
-    return SimilarityFeatures(_tier_similarity(unit, top), _tier_similarity(unit, bottom))
+    return SimilarityFeatures(
+        _tier_similarity(unit, top, skip=own_id), _tier_similarity(unit, bottom)
+    )
 
 
-def _tier_similarity(unit: Embedding, tier: Mapping[str, Embedding]) -> TierSimilarity | None:
-    """For unit vectors, cosine similarity is the dot product."""
-    if not tier:
+def _tier_similarity(
+    unit: Embedding, tier: Mapping[str, Embedding], skip: str | None = None
+) -> TierSimilarity | None:
+    """For unit vectors, cosine similarity is the dot product. `skip` leaves one video of
+    the tier out."""
+    similarities = {
+        video_id: math.sumprod(unit, vector)
+        for video_id, vector in tier.items()
+        if video_id != skip
+    }
+    if not similarities:
         return None
-    similarities = {video_id: math.sumprod(unit, vector) for video_id, vector in tier.items()}
     nearest = max(similarities, key=similarities.__getitem__)
     return TierSimilarity(
         max=similarities[nearest],
@@ -456,7 +477,9 @@ def rank(
             )
         embedding = embeddings.get(candidate.video_id)
         features = (
-            None if embedding is None else _similarity_features(embedding, top_tier, bottom_tier)
+            None
+            if embedding is None
+            else _similarity_features(embedding, top_tier, bottom_tier, own_id=candidate.video_id)
         )
         passed.append(
             ModelCandidate(

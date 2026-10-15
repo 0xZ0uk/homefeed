@@ -181,7 +181,7 @@ The worker builds the feed on a schedule and writes it to SQLite. The API reads 
 
 **Features.** Embedding (384-dim); max and mean cosine similarity to the top-tier set and to the bottom-tier set; duration (log); upload age (log days); candidate source (categorical); LLM tags when present (topic, depth, clickbait score, rage-bait score); channel score.
 
-**Feedback.** A feed card can also be marked "more like this" or "less like this" (`video_feedback`, one signal per video, cleared by pressing it again). It is a quick steer, not a rating: it is not counted in `n`, `alpha`, the insights or training. Its one effect is on the similarity features, where an unrated video marked "more like this" joins the top-tier set and one marked "less like this" the bottom-tier set (when it has an embedding). An explicit rating always wins: a rated video is placed by its score alone.
+**Feedback.** A feed card can also be marked "more like this" or "less like this" (`video_feedback`, one signal per video, cleared by pressing it again). It is a quick steer, not a rating: it is not counted in `n`, `alpha`, the insights or training. Its one effect is on the similarity features, where an unrated video marked "more like this" joins the top-tier set and one marked "less like this" the bottom-tier set (when it has an embedding). An explicit rating always wins: a rated video is placed by its score alone. A candidate is not compared with itself in the top tier, so a video marked "more like this" doesn't push itself up the next feed; one marked "less like this" still keeps itself down.
 
 **Channel score (Bayesian shrinkage).**
 

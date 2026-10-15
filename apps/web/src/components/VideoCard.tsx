@@ -63,9 +63,13 @@ const FLAG_ICONS: Record<CardFlag, LucideIcon> = {
   clickbait: TriangleAlert,
 };
 
-/** A small rounded label on a card; chips that are links also get a hover. */
+/**
+ * A small rounded label on a card, one line high however long its text (which is
+ * cut short, as a tag's can be long). A transparent border lets a link take a
+ * visible one for its focus ring, as buttons do.
+ */
 const CHIP =
-  "inline-flex h-6 items-center gap-1.5 rounded-full bg-secondary px-2.5 text-[0.8125rem] text-secondary-foreground";
+  "inline-flex h-6 max-w-full items-center gap-1.5 rounded-full border border-transparent bg-secondary px-2.5 text-[0.8125rem] whitespace-nowrap text-secondary-foreground";
 
 /**
  * One video: its thumbnail (or, when it has none, a placeholder in the
@@ -261,10 +265,10 @@ export function VideoCard({
               params={{ slug: tag.slug }}
               className={cn(
                 CHIP,
-                "relative z-10 outline-none hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50",
+                "relative z-10 outline-none hover:bg-accent focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50",
               )}
             >
-              {tag.label}
+              <span className="truncate">{tag.label}</span>
             </Link>
           ))}
           {flags.map((flag) => {

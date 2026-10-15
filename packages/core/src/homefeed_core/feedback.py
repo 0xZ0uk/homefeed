@@ -5,7 +5,8 @@ the signal a video already has clears it (`clear_feedback`). Feedback is not a r
 is not counted for the model's weight, the insights or training, and an explicit rating
 always wins over it. Its one effect is on ranking, where a video with feedback and no
 rating counts like a top-tier (more) or bottom-tier (less) rated one when candidates are
-compared with it (see `feeds.load_rated_tiers`).
+compared with it (see `feeds.load_rated_tiers`). The video itself is the exception for
+"more": it isn't compared with itself, so it doesn't push itself up the next feed.
 
 Unlike a rating, feedback needs a stored video: the row goes with it. Cards only show
 stored videos, so the API answers a signal for an unknown one with a 404.

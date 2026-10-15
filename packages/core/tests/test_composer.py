@@ -409,15 +409,6 @@ def test_explanations_name_videos_the_user_wanted_more_of() -> None:
     )
 
 
-def test_a_video_marked_more_like_this_is_explained_as_asked_for() -> None:
-    # Its own nearest top-tier video is itself: no "similar to" itself.
-    own = scored("more", channel(1), 0, breakdown=similar_to("more", 1.0))
-
-    assert (
-        explain(own, videos=RATED) == "New from your subscriptions · you asked for more like this"
-    )
-
-
 def test_explanations_for_videos_without_a_title() -> None:
     videos = {
         "rated": VideoRef("  ", 7),
