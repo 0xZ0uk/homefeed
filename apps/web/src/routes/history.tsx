@@ -5,13 +5,7 @@ import {
 } from "@tanstack/react-query";
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Check } from "lucide-react";
-import {
-  useEffect,
-  useRef,
-  useState,
-  type FormEvent,
-  type ReactNode,
-} from "react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import { AppShell } from "#/components/AppShell";
 import { ScoreFace } from "#/components/ScoreFace";
@@ -146,8 +140,8 @@ function UnratedFilter({ params }: { params: HistoryParams }) {
 
 /** The scale of a row of the unrated list, and what its owner does about a rating. */
 interface RowRating {
-  /** Move focus to the row's scale, e.g. once the row before it was rated. */
-  autoFocus: boolean;
+  /** Hands over the face of the row's scale that takes focus (null when it goes). */
+  scaleRef: (face: HTMLButtonElement | null) => void;
   /** The video was rated `score`; `byKeyboard` when the keyboard picked it. */
   onRated: (score: number, byKeyboard: boolean) => void;
 }
@@ -157,8 +151,8 @@ function Entries({ params }: { params: HistoryParams }) {
   const { data: outcome } = useSuspenseQuery(historyQuery(params));
   const statusRef = useRef<HTMLParagraphElement>(null);
   const [status, setStatus] = useState<string | null>(null);
-  // The video whose scale takes focus: the one after a video rated by keyboard.
-  const [focusId, setFocusId] = useState<string | null>(null);
+  // The face of each row's scale that takes focus, by video, to move focus on.
+  const faces = useRef(new Map<string, HTMLButtonElement>());
   const unrated = Boolean(params.unrated);
   const page = params.page ?? 1;
 
@@ -172,8 +166,10 @@ function Entries({ params }: { params: HistoryParams }) {
     const listKey = historyQuery(params).queryKey;
     const current = queryClient.getQueryData(listKey);
     if (byKeyboard && current?.ok) {
+      // The row is about to go: carry the keyboard to the next one, if any.
       const next = neighbourOf(current.entries, entry.video_id);
-      if (next) setFocusId(next.video_id);
+      const face = next && faces.current.get(next.video_id);
+      if (face) face.focus();
       else statusRef.current?.focus();
     }
     const summary = queryClient.getQueryData(historySummaryQuery.queryKey);
@@ -240,7 +236,10 @@ function Entries({ params }: { params: HistoryParams }) {
                 rating={
                   unrated
                     ? {
-                        autoFocus: entry.video_id === focusId,
+                        scaleRef: (face) => {
+                          if (face) faces.current.set(entry.video_id, face);
+                          else faces.current.delete(entry.video_id);
+                        },
                         onRated: (score, byKeyboard) =>
                           rated(entry, score, byKeyboard),
                       }
@@ -425,7 +424,7 @@ function EntryRow({
           <RateEntry
             entry={entry}
             title={title}
-            autoFocus={rating.autoFocus}
+            scaleRef={rating.scaleRef}
             onRated={rating.onRated}
           />
         </div>
@@ -443,23 +442,18 @@ function EntryRow({
 function RateEntry({
   entry,
   title,
-  autoFocus,
+  scaleRef,
   onRated,
 }: {
   entry: HistoryEntry;
   title: string;
-  autoFocus: boolean;
+  scaleRef: (face: HTMLButtonElement | null) => void;
   onRated: (score: number, byKeyboard: boolean) => void;
 }) {
   const wrapper = useRef<HTMLDivElement>(null);
-  const scale = useRef<HTMLButtonElement>(null);
   const [picked, setPicked] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (autoFocus) scale.current?.focus();
-  }, [autoFocus]);
 
   async function pick(score: number) {
     if (saving) return;
@@ -487,7 +481,7 @@ function RateEntry({
         onPick={(score) => void pick(score)}
         label={`Rate “${title}”`}
         disabled={saving}
-        buttonRef={scale}
+        buttonRef={scaleRef}
         className="w-full max-w-md"
       />
       {error && (
